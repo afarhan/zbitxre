@@ -261,6 +261,32 @@ radios what it says to tell them. A radio removed on the website, given a
 new cookie there, or whose owner is suspended, is let go within
 REVOKED_LOOK_S, its stream with it.
 
+TEXT, A WORD AT A TIME
+
+The author's design of 14 November 2026, for the wifitalkie: text keyed in
+Morse, or typed, goes a word at a time, live, to a callsign or a room, as
+CW does on the air, and is heard at the far end as Morse. A radio that
+takes it says "text" among what it allows, and is told the time, the
+service's clock in seconds since 1970, that it may know the time without a
+clock of its own:
+
+    TIME 1763112000
+
+It sends each word on the connection it keeps,
+
+    TEXT VU2XZ 12 HELLO          to a callsign, at 12 words a minute
+    TEXT 7074 12 HELLO           to everyone in the 7074 kHz room
+
+and each radio that takes text and is that callsign, or is in that room,
+but the one that sent it, is sent the word with whose it is:
+
+    TEXT VU2ESE VU2XZ 12 HELLO
+
+The one that sent it is told how many it went to, "TEXT SENT 1", and 0
+means nobody had it. Nothing is kept: one who is not on line misses it, as
+on the air. A radio may send TEXT_A_SECOND words a second, with a burst of
+TEXT_BURST; more are refused, "ERROR TEXT too fast".
+
 NOTHING IS SENT THAT NOBODY ASKED FOR
 
 The author's rule. A radio that is on line and not in use costs a line a
@@ -330,7 +356,14 @@ REQUEST_LONGEST = 8192
 PAGE_QUIET_S = 20
 USAGE_EVERY_S = 300
 ALLOWED_OF_OLD = frozenset(("remote", "streaming"))
-ALLOWED_WORDS = frozenset(("remote", "streaming", "voip"))
+ALLOWED_WORDS = frozenset(("remote", "streaming", "voip", "text"))
+# a word of text: to a callsign or a room's kHz, at a speed, one word
+TEXT_LINE = re.compile(r"^TEXT ([A-Z0-9/]{3,10}|[0-9]{1,6}) ([0-9]{1,2}) ([!-~]{1,40})$")
+TEXT_WPM_LEAST = 5
+TEXT_WPM_MOST = 60
+# words a radio may send, as a bucket: so many a second, and a burst
+TEXT_A_SECOND = 5
+TEXT_BURST = 20
 VOIP_SWEEP_S = 1
 REVOKED_LOOK_S = 20
 DECODES_KEPT_EVERY_S = 2
@@ -398,7 +431,7 @@ class Remote:
         self.spoken = 0      # and of speech sent
         # how much the service was used since tell_usage() last said
         self.usage = dict.fromkeys(("came", "turned away", "most", "heard", "sent",
-                                    "kept back", "spoken", "decodes"), 0)
+                                    "kept back", "spoken", "decodes", "texts"), 0)
         self.heard_at_start = 0
         self.cookie_keys = {}  # a radio's id -> its stretched cookie, while it is on line
         with self.store.open() as db:
@@ -410,6 +443,7 @@ class Remote:
         self.allowed = {}          # a radio's id -> what its owner allows: "remote", "streaming"
         self.owners_listening = set()  # those listening who are the radio's owner, signed in
         self.callsign_of = {}      # a radio's id -> its account's callsign, while it is on line
+        self.text_tokens = {}      # a radio's id -> (words it may yet send, when that was)
         self.voip = voip.Voip(self.send_voip, self.tell_radio, settings.voip_packets_a_second,
                               lambda text: self.say(text))
 
@@ -561,6 +595,8 @@ class Remote:
                         self.take_decode(radio, line)
                 elif line.split(" ")[0] == "ALLOWS":
                     self.set_allowed(radio, frozenset(line.split(" ")[1:]) & ALLOWED_WORDS)
+                elif line.split(" ")[0] == "TEXT":
+                    self.take_text(radio, line, time.monotonic())
                 else:
                     break
         finally:
@@ -568,6 +604,7 @@ class Remote:
             revoked.cancel()
             if self.lines.get(radio) is writer:
                 del self.lines[radio]
+                self.text_tokens.pop(radio, None)
                 self.forget_stream(radio)
                 self.voip.close(radio)
                 self.tell_listeners(radio, "offline")
@@ -851,18 +888,20 @@ class Remote:
             used = self.usage
             voiced = self.voip.usage
             if not (used["came"] or used["turned away"] or used["heard"] or used["decodes"]
+                    or used["texts"]
                     or self.listening() or voiced["in"] or voiced["dropped"]):
                 continue
             self.say("usage, last %d min: radios on line %d, listening now %d, most at once %d, "
                      "came %d, turned away %d, packets from radios %d, to listeners %d, "
                      "kept from slow listeners %d, speech packets %d, FT8 messages kept %d, "
                      "working a radio now %d; VoIP: on %d, overs %d, packets in %d, "
-                     "relayed %d, dropped %d" % (
+                     "relayed %d, dropped %d; words of text %d" % (
                          USAGE_EVERY_S // 60, len(self.lines), self.listening(), used["most"],
                          used["came"], used["turned away"], used["heard"], used["sent"],
                          used["kept back"], used["spoken"], used["decodes"],
                          sum(self.sessions.values()), len(self.voip.streams),
-                         voiced["overs"], voiced["in"], voiced["out"], voiced["dropped"]))
+                         voiced["overs"], voiced["in"], voiced["out"], voiced["dropped"],
+                         used["texts"]))
             self.voip.usage = dict.fromkeys(voiced, 0)
             self.usage = dict.fromkeys(used, 0)
             self.usage["most"] = self.listening()
@@ -942,6 +981,8 @@ class Remote:
         streaming stops, those listening who are not its owner are told so
         and let go"""
         self.allowed[radio] = allowed
+        if "text" in allowed:
+            self.tell_radio(radio, "TIME %d" % int(time.time()))
         with self.store.open() as db:
             db.execute("update radios set streaming = ? where id = ?",
                        (1 if "streaming" in allowed else 0, radio))
@@ -971,6 +1012,41 @@ class Remote:
         self.voip.open(radio, stream, self.callsign_of[radio], self.cookie_keys[radio], nonce)
         self.say("radio %d is on VoIP" % radio)
         self.tell_radio(radio, "VOIP STREAM %s %s" % (stream.hex(), nonce))
+
+    # text, a word at a time
+
+    def take_text(self, radio, line, now):
+        """a word a radio sends, TEXT <callsign or kHz> <wpm> <word>: passed
+        to each radio that takes text and is that callsign, or is in that
+        room, but the one that sent it, as TEXT <from> <to> <wpm> <word>;
+        the sender is told how many it went to, TEXT SENT <n>. Nothing of
+        it is kept"""
+        found = TEXT_LINE.match(line)
+        if "text" not in self.allowed.get(radio, ()):
+            return
+        if found is None or not TEXT_WPM_LEAST <= int(found.group(2)) <= TEXT_WPM_MOST:
+            self.tell_radio(radio, "ERROR TEXT expected: TEXT <callsign or kHz> <wpm %d to %d> <word>"
+                            % (TEXT_WPM_LEAST, TEXT_WPM_MOST))
+            return
+        tokens, at = self.text_tokens.get(radio, (TEXT_BURST, now))
+        tokens = min(TEXT_BURST, tokens + (now - at) * TEXT_A_SECOND)
+        if tokens < 1:
+            self.text_tokens[radio] = (tokens, now)
+            self.tell_radio(radio, "ERROR TEXT too fast")
+            return
+        self.text_tokens[radio] = (tokens - 1, now)
+        to, wpm, word = found.groups()
+        if to.isdigit():
+            members = self.voip.channels.get(int(to), ())
+            them = {member.radio for member in members}
+        else:
+            them = {each for each, callsign in self.callsign_of.items() if callsign.upper() == to.upper()}
+        them = [each for each in them
+                if each != radio and "text" in self.allowed.get(each, ()) and each in self.lines]
+        for each in them:
+            self.tell_radio(each, "TEXT %s %s %s %s" % (self.callsign_of[radio], to, wpm, word))
+        self.usage["texts"] += 1
+        self.tell_radio(radio, "TEXT SENT %d" % len(them))
 
     def tell_radio(self, radio, text):
         line = self.lines.get(radio)

@@ -335,6 +335,52 @@ def whole_packet(sequence, level):
 
 
 @unittest.skipUnless(os.path.exists(DAEMON), "zbitx_remote is not built: make remote")
+class Talkie:
+    """in place of a wifitalkie: a radio's connection, made by hand, that
+    allows voip and text, and takes what it is told"""
+
+    def __init__(self, port, callsign, cookie):
+        self.connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.file = self.connection.makefile("rw", newline="\n")
+        challenge = self.read().split()[1]
+        nonce = secrets.token_hex(16)
+        key = accounts.stretch(cookie, callsign)
+        self.say("AUTH radio %s %s %s" % (callsign, nonce,
+                                           remote.proof(key, "radio", callsign, challenge, nonce)))
+        assert self.read().startswith("WELCOME"), "not welcomed"
+        self.say("radio")
+        assert self.read() == "OK"
+        self.key = key
+        self.passed = []
+
+    def say(self, line):
+        self.file.write(line + "\n")
+        self.file.flush()
+
+    def read(self):
+        return self.file.readline().rstrip("\n")
+
+    def read_until(self, starting, seconds=5):
+        """the first line that starts so, of those passed over before or
+        of those to come, passing over the rest"""
+        for line in self.passed:
+            if line.startswith(starting):
+                self.passed.remove(line)
+                return line
+        self.connection.settimeout(seconds)
+        while True:
+            line = self.read()
+            if line == "":
+                raise AssertionError("closed before " + starting)
+            if line.startswith(starting):
+                return line
+            self.passed.append(line)
+
+    def close(self):
+        self.file.close()
+        self.connection.close()
+
+
 class RemoteTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -1116,7 +1162,7 @@ class RemoteTest(unittest.TestCase):
         self.assertTrue(ok, told)
         return radio, microphone
 
-    def test_two_radios_on_voip_hear_each_other_and_the_first_holds_the_channel(self):
+    def test_two_radios_on_voip_hear_each_other_and_the_second_breaks_in(self):
         self.switch_on_and_add()
         self.radio.set("VOIP", "ONLINE")
         self.wait_for(lambda: self.radio.controls.get("VOIP_STATUS") == "7074 KHZ, 1 HERE",
@@ -1142,9 +1188,9 @@ class RemoteTest(unittest.TestCase):
             self.assertEqual(packet[1:11].rstrip(b"\0"), b"VU2ESE")
         for sample in struct.unpack(">480h", got[-1][-960:]):
             self.assertLess(abs(sample - 3000), 3000 * 0.06)
-        # the first holds the channel: the second, speaking now, is told
-        # who has it, and its speech does not reach the first
-        self.microphone.settimeout(0.5)
+        # the second begins to speak while the first speaks: it breaks in,
+        # the first is told who has it, and the second's speech reaches it
+        self.microphone.settimeout(5)
         other_port = None
         for daemon, radio, microphone in self.others:
             other_port = int(daemon.args[daemon.args.index("--voip-port") + 1])
@@ -1152,10 +1198,9 @@ class RemoteTest(unittest.TestCase):
             speaking.sendto(whole_packet(number, 3000), ("127.0.0.1", self.voip_port))
             speaking.sendto(whole_packet(number, 5000), ("127.0.0.1", other_port))
             time.sleep(0.02)
-        self.wait_for(lambda: other.controls.get("VOIP_STATUS") == "BUSY VU2ESE",
-                      "the second was not told the channel was held")
-        with self.assertRaises(socket.timeout):
-            self.microphone.recv(4000)
+        self.wait_for(lambda: self.radio.controls.get("VOIP_STATUS") == "BUSY VU3XYZ",
+                      "the first was not told the second broke in")
+        self.assertTrue(self.microphone.recv(4000), "the second's speech did not reach the first")
         speaking.close()
         # the second tunes away, to another channel
         other.set("FREQ", "7076000")
@@ -1167,6 +1212,56 @@ class RemoteTest(unittest.TestCase):
                       "VOIP_STATUS did not say OFFLINE")
         self.wait_for(lambda: len(self.remote.voip.streams) == 1,
                       "the service kept the first radio's stream")
+
+    def talkie(self, account, suffix, cookie):
+        ok, told = self.service.radio_add(account, suffix, cookie)
+        self.assertTrue(ok, told)
+        stored = self.service.radio_called("%s-%s" % (account["callsign"].lower(), suffix))
+        return Talkie(self.port, account["callsign"], stored["cookie"])
+
+    def test_text_goes_a_word_at_a_time_to_a_callsign_or_a_room(self):
+        other = self.make_account("VU3XYZ", "xyz@example.org")
+        a = self.talkie(self.account, "talkie", "abcd-efgh-jkmn")
+        b = self.talkie(other, "talkie", "pqrs-tuvw-xyza")
+        before = int(time.time())
+        a.say("ALLOWS voip text")
+        told = int(a.read_until("TIME").split()[1])
+        self.assertTrue(before - 1 <= told <= int(time.time()) + 1, "the time told is not now")
+        b.say("ALLOWS voip text")
+        b.read_until("TIME")
+        # to a callsign: it reaches the one, the sender told one had it
+        a.say("TEXT VU3XYZ 12 HELLO")
+        self.assertEqual(b.read_until("TEXT"), "TEXT VU2ESE VU3XYZ 12 HELLO")
+        self.assertEqual(a.read_until("TEXT"), "TEXT SENT 1")
+        # to a callsign not on line: nobody had it
+        a.say("TEXT W1AW 12 CQ")
+        self.assertEqual(a.read_until("TEXT"), "TEXT SENT 0")
+        # to a room: those in it, by their packets, as on VoIP
+        streams = {}
+        for talkie in (a, b):
+            words = talkie.read_until("VOIP STREAM").split()
+            streams[talkie] = (bytes.fromhex(words[2]), words[3])
+        sending = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for talkie, callsign in ((a, "VU2ESE"), (b, "VU3XYZ")):
+            stream, nonce = streams[talkie]
+            up = remote.voip.key_for("zbitx-voip-up-1", talkie.key, nonce)
+            sending.sendto(remote.voip.packet(stream, up, remote.voip.KIND_TUNED, callsign,
+                                              7074000, 1), ("127.0.0.1", self.port))
+        self.wait_for(lambda: len(self.remote.voip.channels.get(7074, ())) == 2,
+                      "the two talkies did not come into the room")
+        b.say("TEXT 7074 20 73")
+        self.assertEqual(a.read_until("TEXT"), "TEXT VU3XYZ 7074 20 73")
+        self.assertEqual(b.read_until("TEXT"), "TEXT SENT 1")
+        # what is not a word, and too many words, are refused
+        a.say("TEXT VU3XYZ 99 HELLO")
+        self.assertTrue(a.read_until("ERROR TEXT").startswith("ERROR TEXT expected"))
+        for _ in range(remote.TEXT_BURST + 5):
+            a.say("TEXT W1AW 12 CQ")
+        self.assertEqual(a.read_until("ERROR TEXT"), "ERROR TEXT too fast")
+        sending.close()
+        a.close()
+        b.close()
+        self.wait_for(lambda: not self.remote.lines, "the talkies were not let go")
 
     def test_a_new_cookie_made_at_the_radio_and_typed_on_the_website(self):
         before = self.switch_on_and_add()
