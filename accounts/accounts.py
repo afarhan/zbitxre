@@ -325,6 +325,33 @@ NOT_TICKED = "Tick the three boxes once the radio is set that way."
 # a key that another radio here has already: the two cannot both be
 # trusted, and a key seen twice is a copied card or a radio sold and not
 # removed. The owner makes the radio a new one
+# a wBitx's setup, /wbitx (the author's of 2026-11-25): the talkie shows its
+# code, the owner signs in or makes an account here and types the code, and
+# the talkie, asking /talkie/whoami with its code, learns its callsign. A
+# wBitx is named VU2ESE first, then VU2ESE-1, VU2ESE-2, to be renamed later
+WBITX_CODE_WRONG = ("That is not the code. It is the twelve letters on the wBitx's "
+                    "screen, like abcd-jklm-wxyz.")
+WBITX_SCRIPT = """
+"use strict";
+(function () {
+  var box = document.querySelector("input[name=callsign][data-free]");
+  if (!box) { return; }
+  var said = document.getElementById("free"), asked = 0;
+  box.addEventListener("input", function () {
+    var mine = ++asked, call = box.value.trim();
+    if (call.length < 3) { said.textContent = ""; return; }
+    var request = new XMLHttpRequest();
+    request.open("GET", "/wbitx/free?call=" + encodeURIComponent(call));
+    request.onload = function () {
+      if (mine !== asked || request.status !== 200) { return; }
+      var answer = JSON.parse(request.responseText);
+      said.textContent = answer.said;
+      said.className = answer.free ? "said" : "wrong";
+    };
+    request.send();
+  });
+})();
+"""
 KEY_IN_USE = ("That radio key is already in use on my.sbitx.net. On the radio, tap "
               "RADIO_KEY, choose NEW KEY, and type the new twelve letters here.")
 
@@ -641,7 +668,7 @@ MAP_SCRIPT = """
     }
     for (j = 0; j < spots.length; j++) {
       spot = spots[j];
-      spot.on.sort(function (a, b) { return a.callsign < b.callsign ? -1 : 1; });
+      spot.on.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
       for (k = 0; k < spot.on.length; k++) {
         spot.on[k].at = { x: spot.x, y: spot.y + (k - (spot.on.length - 1) / 2) * ROW, seen: true };
       }
@@ -668,7 +695,7 @@ MAP_SCRIPT = """
       pen.fillStyle = !isOpen ? "#8a949e" : isChosen ? "#ffd23c" : "#50ff8c"; pen.fill();
       pen.fillStyle = isOpen ? "#ffffff" : "#8a949e";
       // how many are listening to it is beside its callsign, when any are
-      pen.fillText(radios[i].callsign + (radios[i].listening ? "  " + heads(radios[i].listening) : ""),
+      pen.fillText(radios[i].name + (radios[i].listening ? "  " + heads(radios[i].listening) : ""),
         at.x + 12, at.y);
     }
   }
@@ -793,7 +820,7 @@ MAP_SCRIPT = """
   function heads(listening) { return listening + " listening"; }
 
   function showWho() {
-    who.textContent = chosen.callsign + "  " + chosen.grid
+    who.textContent = chosen.name + "  " + chosen.grid
       + (chosen.listening ? "  \u00b7  " + heads(chosen.listening) : "");
   }
 
@@ -835,7 +862,7 @@ MAP_SCRIPT = """
         heardList.appendChild(line);
       }
       while (heardList.childNodes.length > 300) { heardList.removeChild(heardList.firstChild); }
-      heardTitle.textContent = "FT8 copied by " + chosen.callsign;
+      heardTitle.textContent = "FT8 copied by " + chosen.name;
       // the list is a strip down the right that can be put away to a tab
       // at the edge and brought back; on a narrow screen, a telephone's,
       // it begins put away, since open it leaves little of the globe
@@ -1435,7 +1462,15 @@ def listeners_of(places):
 
 
 def radio_id(callsign, suffix):
-    return "%s-%s" % (callsign.lower(), suffix)
+    """vu2ese-home; a wBitx added first has no suffix, and is vu2ese"""
+    return "%s-%s" % (callsign.lower(), suffix) if suffix else callsign.lower()
+
+
+def shown_name(callsign, suffix):
+    """a radio as the globe and the list of stations name it, its callsign
+    and then its own name, as an owner may have more than one: VU2XZ-home
+    and VU2XZ-mqth (the author's word, 2026-10-25)"""
+    return "%s-%s" % (callsign.upper(), suffix) if suffix else callsign.upper()
 
 
 def tidy_callsign(typed):
@@ -1836,6 +1871,139 @@ class Service:
                        (account["id"], suffix, cookie, "", now()))
         return True, "%s is added." % radio_id(account["callsign"], suffix)
 
+    @staticmethod
+    def wbitx_suffix(db, account_id):
+        """a wBitx's name: none for the first, then 1, 2 and on"""
+        had = [row["suffix"] for row in db.execute(
+            "select suffix from radios where account = ?", (account_id,)).fetchall()]
+        if "" not in had:
+            return ""
+        number = 1
+        while str(number) in had:
+            number += 1
+        return str(number)
+
+    def wbitx_add(self, account, code_typed):
+        """the code on a wBitx's screen typed by its owner, signed in: it is
+        added to the account. Returns (ok, what to tell the owner)"""
+        cookie = tidy_secret(code_typed)
+        if not cookie:
+            return False, WBITX_CODE_WRONG
+        with self.store.open() as db:
+            suffix = self.wbitx_suffix(db, account["id"])
+            holder = self.key_holder(db, cookie)
+            if holder is not None and holder["account"] == account["id"]:
+                return True, "%s is yours already." % shown_name(account["callsign"],
+                                                                 holder["suffix"])
+            wrong = self.radio_refused(db, account["id"], suffix, cookie)
+            if wrong:
+                return False, ("That code is in use already. On the wBitx, open Settings, "
+                               "Device key, and make a new one." if wrong == KEY_IN_USE
+                               else wrong)
+            db.execute("insert into radios (account, suffix, cookie, client_password, created) "
+                       "values (?, ?, ?, ?, ?)",
+                       (account["id"], suffix, cookie, "", now()))
+        return True, ("%s is yours. Your wBitx says On line within a minute."
+                      % shown_name(account["callsign"], suffix))
+
+    def callsign_free(self, callsign_typed):
+        """(free, what to say) of a callsign for a new account"""
+        callsign = tidy_callsign(callsign_typed)
+        if not callsign:
+            return False, ("That does not look like a callsign. Give it plain, with no "
+                           "stroke or suffix: VU2ESE, not VU2ESE/P.")
+        if self.is_registered(callsign):
+            return False, ("%s has an account already. If it is yours, go back and sign in."
+                           % callsign)
+        return True, "%s is free." % callsign
+
+    def wbitx_new(self, callsign_typed, email_typed, password, again, code_typed, address):
+        """a new owner, from /wbitx: an account made with a callsign, an
+        email address and a password, active at once, a wBitx being sold to
+        a known buyer (the author, 2026-11-25); the address is kept, not
+        checked by a link. And the wBitx added. Returns (the session's
+        secret or None, what to tell the user)"""
+        if self.settings.registration == "closed":
+            return None, "Registration is not open yet."
+        free, told = self.callsign_free(callsign_typed)
+        if not free:
+            return None, told
+        callsign = tidy_callsign(callsign_typed)
+        email = email_typed.strip()
+        if not EMAIL_FORM.match(email):
+            return None, "That does not look like an email address."
+        if password != again:
+            return None, "The two passwords are not the same."
+        if len(password) < PASSWORD_SHORTEST:
+            return None, "A password needs at least %d characters." % PASSWORD_SHORTEST
+        if len(password) > PASSWORD_LONGEST:
+            return None, "That password is too long."
+        cookie = tidy_secret(code_typed)
+        if not cookie:
+            return None, WBITX_CODE_WRONG
+        with self.store.open() as db:
+            if self.key_holder(db, cookie) is not None:
+                return None, ("That code is in use already. On the wBitx, open Settings, "
+                              "Device key, and make a new one.")
+            if tried_too_often(db, "wbitx " + address, MAILS_AN_ADDRESS):
+                return None, "Too many tries from here. Try again in a quarter of an hour."
+            note_attempt(db, "wbitx " + address)
+            # one pending, never verified, gives way
+            db.execute("delete from accounts where callsign = ? and status = 'pending'",
+                       (callsign,))
+            db.execute("insert into accounts (callsign, email, password, client_key, status, "
+                       "created) values (?, ?, ?, ?, 'active', ?)",
+                       (callsign, email, hash_password(password),
+                        client_key_of(password, callsign), now()))
+            account = db.execute("select * from accounts where callsign = ?",
+                                 (callsign,)).fetchone()
+            db.execute("insert into radios (account, suffix, cookie, client_password, created) "
+                       "values (?, '', ?, '', ?)", (account["id"], cookie, now()))
+            return self.new_session(db, account["id"]), (
+                "%s is yours. Your wBitx says On line within a minute." % callsign)
+
+    def whoami(self, code):
+        """for a wBitx, POST /talkie/whoami: the callsign of the account its
+        code is added to, or ''"""
+        cookie = tidy_secret(code)
+        if not cookie:
+            return ""
+        with self.store.open() as db:
+            holder = db.execute("select accounts.callsign from radios join accounts on "
+                                "accounts.id = radios.account where radios.cookie = ? "
+                                "and accounts.status = 'active'", (cookie,)).fetchone()
+        return holder["callsign"] if holder else ""
+
+    def radio_rename(self, account, radio, suffix_typed):
+        """the owner's new name for a radio, after the callsign"""
+        suffix = suffix_typed.strip().lower()
+        if suffix and not SUFFIX_FORM.match(suffix):
+            return False, ("A radio's name is up to ten letters and figures, with nothing "
+                           "else: home, zbitx, shack2.")
+        with self.store.open() as db:
+            mine = db.execute("select * from radios where id = ? and account = ?",
+                              (radio, account["id"])).fetchone()
+            if mine is None:
+                return False, "You have no such radio."
+            if mine["suffix"] == suffix:
+                return True, "It is called that already."
+            if db.execute("select 1 from radios where account = ? and suffix = ?",
+                          (account["id"], suffix)).fetchone():
+                return False, "You have a radio called %s already." % shown_name(
+                    account["callsign"], suffix)
+            db.execute("update radios set suffix = ? where id = ?", (suffix, radio))
+        return True, "It is %s now." % shown_name(account["callsign"], suffix)
+
+    def holder_of(self, cookie):
+        with self.store.open() as db:
+            return self.key_holder(db, cookie)
+
+    def is_registered(self, callsign):
+        """1 if the callsign has an account that is not waiting on its link"""
+        with self.store.open() as db:
+            return db.execute("select 1 from accounts where callsign = ? and status != "
+                              "'pending'", (callsign,)).fetchone() is not None
+
     def radio_new_cookie(self, account, radio, cookie_typed):
         """the cookie the owner made anew on the radio takes the old one's
         place; the radio's name stays. Returns (ok,
@@ -1887,20 +2055,23 @@ class Service:
 
     def on_the_map(self):
         """the radios on line that have a grid, for anyone to see and hear:
-        each one's number, its owner's callsign, its four-character square,
+        each one's number, its owner's callsign and its name with it,
+        VU2XZ-home, its four-character square,
         whether its owner lets it be listened to, how many are listening to
         it and the squares they are in, as far as their addresses say, and
         no more"""
         found = []
         with self.store.open() as db:
             for row in db.execute(
-                    "select radios.id, accounts.callsign, radios.grid, radios.listeners, "
+                    "select radios.id, accounts.callsign, radios.suffix, radios.grid, "
+                    "radios.listeners, "
                     "radios.listener_places, radios.streaming from radios "
                     "join accounts on accounts.id = radios.account where radios.online = 1 "
                     "and accounts.status = 'active' order by accounts.callsign, radios.id"):
                 square = square_of(row["grid"])
                 if square is not None:
                     found.append({"radio": row["id"], "callsign": row["callsign"],
+                                  "name": shown_name(row["callsign"], row["suffix"]),
                                   "grid": square["grid"], "lat": square["lat"],
                                   "lon": square["lon"], "streaming": bool(row["streaming"]),
                                   "listening": row["listeners"],
@@ -1913,13 +2084,15 @@ class Service:
         found = []
         with self.store.open() as db:
             for row in db.execute(
-                    "select radios.id, accounts.callsign, radios.grid, radios.online, "
+                    "select radios.id, accounts.callsign, radios.suffix, radios.grid, "
+                    "radios.online, "
                     "radios.streaming, radios.last_seen from radios "
                     "join accounts on accounts.id = radios.account "
                     "where accounts.status = 'active' "
                     "order by radios.online desc, accounts.callsign, radios.id"):
                 square = square_of(row["grid"])
                 found.append({"radio": row["id"], "callsign": row["callsign"],
+                              "name": shown_name(row["callsign"], row["suffix"]),
                               "grid": square["grid"] if square else "",
                               "online": bool(row["online"]),
                               "streaming": bool(row["streaming"]),
@@ -2268,6 +2441,11 @@ class Handler(BaseHTTPRequestHandler):
             said(told, is_wrong)
             + "<p><a href=\"/\">&larr; Your radios</a></p><h2>Manage %s</h2>"
             "<p>%s%s &middot; added %s</p>"
+            "<h3>Its name</h3>"
+            "<form method=\"post\" action=\"/radios/rename\">%s"
+            "<label>%s- <input type=\"text\" name=\"suffix\" value=\"%s\" maxlength=\"10\" "
+            "autocapitalize=\"none\" placeholder=\"none\"></label>"
+            "<button>Rename</button></form>"
             "<h3>Did you make the radio a new key?</h3>"
             "<p>Only if you tapped <strong>RADIO_KEY</strong> on the radio and chose NEW KEY, "
             "to stop a copy of it signing in. Type the new twelve letters of RADIO_KEY here "
@@ -2284,7 +2462,8 @@ class Handler(BaseHTTPRequestHandler):
             "<button class=\"danger\">Remove %s</button></form>"
             % (name, "on line" if radio["online"] else "off line",
                " &middot; " + html.escape(radio["grid"]) if radio["grid"] else "",
-               when(radio["created"]), hidden, hidden, name)))
+               when(radio["created"]), hidden, html.escape(account["callsign"]),
+               html.escape(radio["suffix"]), hidden, hidden, name)))
 
     def help_page(self):
         """how things work, apart from the pages used every day"""
@@ -2493,6 +2672,61 @@ class Handler(BaseHTTPRequestHandler):
                             "<p><a href=\"/forgot\">Forgot the password?</a> &middot; "
                             "<a href=\"/register\">Register</a></p>" % html.escape(callsign)))
 
+    def wbitx_page(self, account, have, told="", is_wrong=False, callsign="", email=""):
+        """a wBitx's setup, the author's wizard of 2026-11-25: an account,
+        signed in to or made, and the code on the wBitx's screen"""
+        policy = PAGE_POLICY + "; connect-src 'self'"
+        code = ("<label>The code on your wBitx's screen <input type=\"text\" name=\"code\" "
+                "class=\"code\" maxlength=\"20\" autocomplete=\"off\" autocapitalize=\"none\" "
+                "autocorrect=\"off\" spellcheck=\"false\" placeholder=\"abcd-jklm-wxyz\" "
+                "required></label>")
+        if account is not None:
+            body = ("<h2>Add your wBitx to %s</h2>"
+                    "<form method=\"post\" action=\"/wbitx/add\">"
+                    "<input type=\"hidden\" name=\"guard\" value=\"%s\">%s"
+                    "<button>Done</button></form>"
+                    % (html.escape(account["callsign"]),
+                       self.form_guard(self.session_secret()), code))
+        elif have == "yes":
+            body = ("<h2>Sign in</h2>"
+                    "<form method=\"post\" action=\"/signin\">"
+                    "<input type=\"hidden\" name=\"next\" value=\"/wbitx\">"
+                    "<label>Callsign <input type=\"text\" name=\"callsign\" value=\"%s\" "
+                    "maxlength=\"10\" autocapitalize=\"characters\" autocomplete=\"username\" "
+                    "required></label>"
+                    "<label>Password <input type=\"password\" name=\"password\" "
+                    "autocomplete=\"current-password\" required></label>"
+                    "<button>Next</button></form>"
+                    "<p><a href=\"/forgot\">Forgot the password?</a> &middot; "
+                    "<a href=\"/wbitx\">&larr; Back</a></p>" % html.escape(callsign))
+        elif have == "no":
+            challenge, signature = self.service.pow_challenge()
+            body = ("<h2>Make your account</h2>"
+                    "<form method=\"post\" action=\"/wbitx/new\" data-pow-bits=\"%d\">"
+                    "<input type=\"hidden\" name=\"pow_challenge\" value=\"%s\">"
+                    "<input type=\"hidden\" name=\"pow_signature\" value=\"%s\">"
+                    "<input type=\"hidden\" name=\"pow_answer\" value=\"\">"
+                    "<label>Your callsign <input type=\"text\" name=\"callsign\" value=\"%s\" "
+                    "maxlength=\"10\" autocapitalize=\"characters\" autocomplete=\"username\" "
+                    "data-free required></label><p id=\"free\" aria-live=\"polite\"></p>"
+                    "<label>Your email address <input type=\"email\" name=\"email\" "
+                    "value=\"%s\" autocomplete=\"email\" required></label>"
+                    "<label>A password <input type=\"password\" name=\"password\" "
+                    "autocomplete=\"new-password\" minlength=\"%d\" required></label>"
+                    "<label>The password again <input type=\"password\" name=\"again\" "
+                    "autocomplete=\"new-password\" required></label>%s"
+                    "<button>Done</button></form>"
+                    "<p><a href=\"/wbitx\">&larr; Back</a></p>"
+                    "<script src=\"/pow.js\"></script><script src=\"/wbitx.js\"></script>"
+                    % (self.service.settings.pow_bits, challenge, signature,
+                       html.escape(callsign), html.escape(email), PASSWORD_SHORTEST, code))
+        else:
+            body = ("<h2>Put your wBitx on line</h2>"
+                    "<p>Do you have an account on my.sbitx.net?</p>"
+                    "<p><a class=\"action\" href=\"/wbitx?have=yes\">Yes</a> "
+                    "<a class=\"action\" href=\"/wbitx?have=no\">No</a></p>")
+        self.send(200, self.page("wBitx", said(told, is_wrong) + body), policy=policy)
+
     def forgot_form(self, told=""):
         self.send(200, self.page("Forgot the password", said(told)
                             + "<form method=\"post\" action=\"/forgot\">"
@@ -2580,7 +2814,7 @@ class Handler(BaseHTTPRequestHandler):
         rest = [radio for radio in found if not radio["online"]]
         rows = ""
         for radio in online:
-            callsign = html.escape(radio["callsign"])
+            callsign = html.escape(radio["name"])
             listen = "Not streaming"
             if radio["streaming"]:
                 listen = ("<button type=\"button\" class=\"listen\" data-radio=\"%d\" "
@@ -2590,7 +2824,7 @@ class Handler(BaseHTTPRequestHandler):
                      % (callsign, radio["grid"] or "not set", listen))
         on_table = "<p>None just now.</p>"
         if rows:
-            on_table = ("<table><tr><th scope=\"col\">Callsign</th>"
+            on_table = ("<table><tr><th scope=\"col\">Radio</th>"
                         "<th scope=\"col\">Grid square</th><th scope=\"col\">Listen</th>"
                         "</tr>%s</table>" % rows)
         rows = ""
@@ -2599,10 +2833,10 @@ class Handler(BaseHTTPRequestHandler):
             if radio["last_seen"]:
                 last = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(radio["last_seen"]))
             rows += ("<tr><th scope=\"row\">%s</th><td>%s</td><td>%s</td></tr>"
-                     % (html.escape(radio["callsign"]), radio["grid"] or "not set", last))
+                     % (html.escape(radio["name"]), radio["grid"] or "not set", last))
         off_table = "<p>None.</p>"
         if rows:
-            off_table = ("<table><tr><th scope=\"col\">Callsign</th>"
+            off_table = ("<table><tr><th scope=\"col\">Radio</th>"
                          "<th scope=\"col\">Grid square</th>"
                          "<th scope=\"col\">Last on line</th></tr>%s</table>" % rows)
         body = ("<h1>Stations</h1>"
@@ -2728,10 +2962,20 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/":
             if account is not None and query.get("key") == ["in-use"]:
                 self.home(account, KEY_IN_USE, True)
+            elif account is not None and query.get("wbitx") == ["added"]:
+                self.home(account, "%s is yours. Your wBitx says On line within a minute."
+                          % account["callsign"])
             else:
                 self.home(account)
         elif url.path == "/register":
             self.register_form()
+        elif url.path == "/wbitx":
+            self.wbitx_page(account, query.get("have", [""])[0])
+        elif url.path == "/wbitx.js":
+            self.send(200, WBITX_SCRIPT, "text/javascript; charset=utf-8")
+        elif url.path == "/wbitx/free":
+            free, told = self.service.callsign_free(query.get("call", [""])[0])
+            self.send(200, json.dumps({"free": free, "said": told}), "application/json")
         elif url.path == "/signin":
             self.signin_form()
         elif url.path == "/forgot":
@@ -2775,6 +3019,13 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             self.send(413, "too long\n", "text/plain")
             return
+        if url.path == "/talkie/whoami":
+            # a wBitx, not a browser: its callsign once it is added, or WAIT
+            form = {name: values[0] for name, values in urllib.parse.parse_qs(body).items()}
+            callsign = self.service.whoami(form.get("code", ""))
+            self.send(200, "OK %s\n" % callsign if callsign else "WAIT\n",
+                      "text/plain; charset=utf-8")
+            return
         if not self.is_from_this_site():
             self.send(403, self.page("Refused", "<p>That form did not come from this site.</p>"))
             return
@@ -2802,6 +3053,29 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.register_form(told, True, form.get("callsign", ""), form.get("email", ""),
                                    form.get("suffix", "home"))
+        elif url.path == "/wbitx/new":
+            secret = None
+            if self.service.is_pow_done(form.get("pow_challenge", ""),
+                                        form.get("pow_signature", ""),
+                                        form.get("pow_answer", "")):
+                secret, told = self.service.wbitx_new(
+                    form.get("callsign", ""), form.get("email", ""), form.get("password", ""),
+                    form.get("again", ""), form.get("code", ""), self.address())
+            else:
+                told = ("The form sat too long or was sent before the browser had "
+                        "finished its work. Wait for the button and send it again.")
+            if secret is None:
+                self.wbitx_page(None, "no", told, True, form.get("callsign", ""),
+                                form.get("email", ""))
+            else:
+                self.redirect("/?wbitx=added", [self.session_cookie(secret)])
+        elif url.path == "/signin" and form.get("next") == "/wbitx":
+            secret, told = self.service.sign_in(form.get("callsign", ""),
+                                                form.get("password", ""), self.address())
+            if secret is None:
+                self.wbitx_page(None, "yes", told, True, form.get("callsign", ""))
+            else:
+                self.redirect("/wbitx", [self.session_cookie(secret)])
         elif url.path == "/signin":
             is_remembered = form.get("remember", "") == "on"
             secret, told = self.service.sign_in(form.get("callsign", ""),
@@ -2843,6 +3117,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.home(account, told)
             else:
                 self.add_radio_page(account, told, True, form.get("suffix", ""))
+        elif url.path == "/wbitx/add":
+            ok, told = self.service.wbitx_add(account, form.get("code", ""))
+            if ok:
+                self.home(account, told)
+            else:
+                self.wbitx_page(account, "", told, True)
+        elif url.path == "/radios/rename":
+            ok, told = False, "You have no such radio."
+            if form.get("radio", "").isdigit():
+                ok, told = self.service.radio_rename(account, int(form["radio"]),
+                                                     form.get("suffix", ""))
+            self.keys_page(account, form.get("radio", ""), told, not ok)
         elif url.path == "/radios/cookie":
             ok, told = False, "You have no such radio."
             if form.get("radio", "").isdigit():

@@ -176,6 +176,79 @@ class AccountsTest(unittest.TestCase):
         self.assertIn("vu2ese-home", text)
         self.assertEqual(self.service.radio_called("vu2ese-home")["cookie"], "abcdefghjkmn")
 
+    # a wBitx, from /wbitx, and asking who it is
+    def whoami(self, code):
+        _, text = Browser(self.port).ask("POST", "/talkie/whoami", form={"code": code},
+                                         headers={"Origin": "http://elsewhere"})
+        return text
+
+    def wbitx_new(self, browser, callsign="VU2ESE", code="abcd-efgh-jkmn",
+                  email="farhan@example.org"):
+        _, text = browser.get("/wbitx?have=no")
+        challenge = browser.hidden(text, "pow_challenge")
+        return browser.post("/wbitx/new", {
+            "callsign": callsign, "email": email, "password": PASSWORD, "again": PASSWORD,
+            "code": code,
+            "pow_challenge": challenge, "pow_signature": browser.hidden(text, "pow_signature"),
+            "pow_answer": solve(challenge, 8)})[1]
+
+    def test_a_wbitx_with_a_new_account(self):
+        _, text = self.browser.get("/wbitx")
+        self.assertIn("Do you have an account on my.sbitx.net?", text)
+        self.assertEqual(self.whoami("abcdefghjkmn"), "WAIT\n")
+        _, text = self.browser.get("/wbitx/free?call=vu2ese")
+        self.assertEqual(json.loads(text)["free"], True)
+        text = self.wbitx_new(self.browser)
+        self.assertIn("Signed in as <strong>VU2ESE</strong>", text)
+        self.assertIn("VU2ESE is yours", text)
+        self.assertEqual(self.service.radio_called("vu2ese")["cookie"], "abcdefghjkmn")
+        self.assertEqual(self.whoami("abcd-efgh-jkmn"), "OK VU2ESE\n")
+        with self.service.store.open() as db:
+            self.assertEqual(db.execute("select email from accounts").fetchone()[0],
+                             "farhan@example.org")
+        # taken now
+        _, text = Browser(self.port).get("/wbitx/free?call=VU2ESE")
+        self.assertFalse(json.loads(text)["free"])
+        self.assertIn("has an account already", self.wbitx_new(Browser(self.port),
+                                                                code="pqrs-tuvw-xyza"))
+
+    def test_a_wbitx_added_to_an_account_is_named_on(self):
+        browser = self.make_account()
+        _, text = Browser(self.port).get("/wbitx?have=yes")
+        self.assertIn('name="next" value="/wbitx"', text)
+        other = Browser(self.port)
+        _, text = other.post("/signin", {"callsign": "VU2ESE", "password": PASSWORD,
+                                         "next": "/wbitx"})
+        self.assertIn("Add your wBitx to VU2ESE", text)
+        for code, name in (("abcd-efgh-jkmn", "VU2ESE is yours"),
+                           ("pqrs-tuvw-xyza", "VU2ESE-1 is yours"),
+                           ("bcde-fghj-kmnp", "VU2ESE-2 is yours")):
+            _, page = other.get("/wbitx")
+            _, text = other.post("/wbitx/add", {"guard": other.hidden(page, "guard"),
+                                                "code": code})
+            self.assertIn(name, text)
+        self.assertEqual(self.whoami("pqrstuvwxyza"), "OK VU2ESE\n")
+        # renamed, the first's place is taken again by the next
+        radio = self.service.radio_called("vu2ese")
+        _, page = other.get("/radios/manage?radio=%d" % radio["id"])
+        _, text = other.post("/radios/rename", {"guard": other.hidden(page, "guard"),
+                                                "radio": str(radio["id"]), "suffix": "Shack"})
+        self.assertIn("It is VU2ESE-shack now", text)
+        _, page = other.get("/wbitx")
+        _, text = other.post("/wbitx/add", {"guard": other.hidden(page, "guard"),
+                                            "code": "cdef-ghjk-mnpq"})
+        self.assertIn("VU2ESE is yours", text)
+
+    def test_a_wbitx_wrong_password_and_codes(self):
+        self.make_account()
+        _, text = Browser(self.port).post("/signin", {"callsign": "VU2ESE", "password": "x",
+                                                      "next": "/wbitx"})
+        self.assertIn("The callsign or the password is wrong", text)
+        self.assertIn("not the code", self.wbitx_new(Browser(self.port), "VU3AAA", "abcd"))
+        self.assertIn("does not look like an email", self.wbitx_new(
+            Browser(self.port), "VU3AAA", "abcd-efgh-jkmn", "nobody"))
+        self.assertEqual(self.whoami("nonsense"), "WAIT\n")
+
     def test_a_radio_just_added_is_waited_for(self):
         browser = self.make_account()
         text = self.add_radio(browser)
