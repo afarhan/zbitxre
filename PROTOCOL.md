@@ -636,6 +636,34 @@ keeps the way back through the owner's router open. It leaves the callsign
 empty; the service writes in the speaker's, from the account the radio
 belongs to, and never takes the radio's word for it.
 
+**A call by callsign.** A frequency from 2^32 less 37^6 (1.729 GHz) up is not
+a frequency but a callsign of up to six letters and figures, read as a number
+in base 37: a blank 0, the figures 1 to 10, the letters 11 to 36. Speech so
+addressed goes to the radios of the account with that callsign alone,
+wherever they are tuned; one to an account with no radio online is told
+`VOIP BUSY <callsign> OFF`. `accounts/voip.py` has the reckoning; the
+wifitalkie sends a contact's speech so.
+
+**A receipt**, 44 bytes, so that a speaker knows it is heard. A wifitalkie
+listening sends one to the speaker's callsign, as a call, every two seconds
+of an over and as it ends; the service sends it on to that account's radios
+alone, the listener's callsign written in:
+
+    8 bytes     the stream's id
+    1 byte      kind: 5, a receipt
+    1 byte      codec: 0
+    10 bytes    callsign, with noughts after it
+    4 bytes     the speaker's callsign as a frequency, as above
+    4 bytes     the packet's number, in turn with the radio's others
+    2 bytes     speech packets heard in the window
+    2 bytes     the window, in milliseconds
+    4 bytes     noughts, kept for later
+    8 bytes     the tag, as above
+
+A radio that does not know of it never has one: the service sends receipts
+only to a callsign's radios, and the daemon drops a packet of any length but
+196.
+
 **What keeps the repeater from being used against anyone.** The author asked
 that it throttle and be sure of who is speaking, since a repeater sends many
 packets for each it is sent. Nothing is ever sent back to where a packet came

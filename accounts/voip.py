@@ -85,11 +85,32 @@ told VOIP BUSY <callsign> OFF. A packet of kind 0 with a call in it keeps
 the radio's address and its time, and does not move it from its channel.
 The talkie's voip_packet.c does the same reckoning.
 
+A RECEIPT
+
+The wifitalkie's way of knowing that it is heard: a listener sends the
+speaker a receipt, a packet of RECEIPT_BYTES, 44, every two seconds of an
+over and as it ends. It is the same head, kind 5, with eight bytes of
+report where the sound would be, then the tag:
+
+     0   8   the stream's id
+     8  20   the head: kind 5, codec 0, callsign, frequency, number
+    28   2   speech packets heard in the window, the more significant first
+    30   2   the window, in milliseconds, likewise
+    32   4   noughts, kept for later
+    36   8   tag
+
+Its frequency is the speaker's callsign, as a call's is, and it goes to
+that account's radios alone, the listener's callsign written in and
+numbered afresh, as speech is; it takes no floor. The numbers it has from
+the listener are in turn with the listener's other packets, and the
+tokens are the same. Radios of before, and the sBitx's daemon, never see
+one: a packet of any other length than theirs is dropped by them.
+
 A radio sends kind 0 every quarter of a minute and when its dial moves:
 that keeps it in its channel, keeps its home router's way in open, and
 says where it is tuned. One not heard from for GONE_AFTER_S is let go.
 The kinds 1, 2 and 4 are the radio's own, rtp_microphone.h has them, and
-are not taken here.
+are not taken here; 5 is the receipt.
 
 This file does the deciding and knows nothing of sockets: remote.py gives
 it each packet and the times, and it says what to send where, by the two
@@ -107,8 +128,11 @@ TAG_BYTES = 8
 HEAD = ">BB10sII"
 HEAD_BYTES = struct.calcsize(HEAD)
 PACKET_BYTES = STREAM_ID_BYTES + HEAD_BYTES + SOUND_BYTES + TAG_BYTES
+REPORT_BYTES = 8
+RECEIPT_BYTES = STREAM_ID_BYTES + HEAD_BYTES + REPORT_BYTES + TAG_BYTES
 KIND_TUNED = 0
 KIND_SPEECH = 3
+KIND_RECEIPT = 5
 CODEC_MULAW = 0
 PACKETS_A_SECOND = 50
 BURST = 25
@@ -224,7 +248,7 @@ class Voip:
         self.channels = {}   # a channel -> the streams in it
         # a channel, or a callsign called, -> its Floor, while someone speaks
         self.floors = {}
-        self.usage = dict.fromkeys(("in", "out", "dropped", "overs"), 0)
+        self.usage = dict.fromkeys(("in", "out", "dropped", "overs", "receipts"), 0)
 
     # a radio's VOIP going online and offline, from remote.py
 
@@ -310,6 +334,36 @@ class Voip:
         if kind == KIND_SPEECH:
             self.usage["in"] += 1
             self.speech(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now)
+
+    def take_receipt(self, data, address, now):
+        """a receipt of RECEIPT_BYTES: checked as a packet is, then sent on
+        to the account it calls, with the listener's callsign"""
+        stream = self.streams.get(data[:STREAM_ID_BYTES])
+        if stream is None:
+            return
+        if not hmac.compare_digest(tag_of(stream.up_key, data[:-TAG_BYTES]),
+                                   data[-TAG_BYTES:]):
+            return
+        kind, codec, _, hz, number = struct.unpack(
+            HEAD, data[STREAM_ID_BYTES:STREAM_ID_BYTES + HEAD_BYTES])
+        if stream.last is not None and not 0 < (number - stream.last) % (1 << 32) < AHEAD_MOST:
+            return
+        if kind != KIND_RECEIPT or codec != CODEC_MULAW or hz < CALL_BASE:
+            return
+        stream.last = number
+        if not self.has_tokens(stream, now):
+            self.usage["dropped"] += 1
+            return
+        stream.address = address
+        stream.heard_at = now
+        report = data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES]
+        for member in self.audience(callsign_of_call(hz)):
+            if member is stream or member.address is None:
+                continue
+            member.sent = (member.sent + 1) % (1 << 32)
+            self.send(packet(member.id, member.down_key, KIND_RECEIPT, stream.callsign, hz,
+                             member.sent, report), member.address)
+            self.usage["receipts"] += 1
 
     def has_tokens(self, stream, now):
         if stream.tokens_at is not None:

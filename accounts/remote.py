@@ -1265,6 +1265,8 @@ class Remote:
             def datagram_received(self, data, address):
                 if len(data) == voip.PACKET_BYTES:
                     remote.voip.take(data, address, time.monotonic())
+                elif len(data) == voip.RECEIPT_BYTES:
+                    remote.voip.take_receipt(data, address, time.monotonic())
                 else:
                     remote.take_packet(data, address)
 

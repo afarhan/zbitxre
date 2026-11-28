@@ -65,7 +65,11 @@ class VoipTest(unittest.TestCase):
         return radio
 
     def take(self, radio, data, address=None):
-        self.repeater.take(data, address or radio.address, self.now)
+        # as remote.py's Sound does, by the length
+        if len(data) == voip.RECEIPT_BYTES:
+            self.repeater.take_receipt(data, address or radio.address, self.now)
+        else:
+            self.repeater.take(data, address or radio.address, self.now)
 
     def tuned(self, radio, hz):
         self.take(radio, radio.packet(voip.KIND_TUNED, hz))
@@ -309,6 +313,45 @@ class VoipTest(unittest.TestCase):
         self.wait(voip.OVER_GAP_S + 0.1)
         self.speak(b, hz=voip.call_hz("VU2XZ"), packets=2)
         self.assertEqual(len(self.to(a)), 2)
+
+    def receipt(self, radio, to, report=b"\x00\x62\x07\xd0\0\0\0\0"):
+        data = radio.packet(voip.KIND_RECEIPT, voip.call_hz(to), report)
+        self.assertEqual(len(data), voip.RECEIPT_BYTES)
+        return data
+
+    def test_a_receipt_reaches_the_speakers_account_alone(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE", 14200000)
+        c = self.radio(3, "VU3XYZ")
+        self.speak(a, packets=2)
+        self.sent.clear()
+        self.take(c, self.receipt(c, "VU2XZ"))
+        self.assertEqual(self.to(b), [])
+        self.assertEqual(self.to(c), [])
+        got = self.to(a)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0]), voip.RECEIPT_BYTES)
+        body, tag = got[0][:-voip.TAG_BYTES], got[0][-voip.TAG_BYTES:]
+        self.assertEqual(voip.tag_of(a.down_key, body), tag)
+        kind, _, callsign, hz, _ = voip.struct.unpack(
+            voip.HEAD, body[voip.STREAM_ID_BYTES:voip.STREAM_ID_BYTES + voip.HEAD_BYTES])
+        self.assertEqual((kind, callsign.rstrip(b"\0"), hz),
+                         (voip.KIND_RECEIPT, b"VU3XYZ", voip.call_hz("VU2XZ")))
+        self.assertEqual(body[-voip.REPORT_BYTES:], b"\x00\x62\x07\xd0\0\0\0\0")
+        # it takes no floor and moves nobody
+        self.assertEqual(c.stream.channel, 7074)
+        self.assertEqual(set(self.repeater.floors), {7074})
+
+    def test_a_receipt_spoilt_replayed_or_not_to_a_callsign_is_dropped(self):
+        a = self.radio(1, "VU2XZ")
+        c = self.radio(3, "VU3XYZ")
+        self.sent.clear()
+        data = self.receipt(c, "VU2XZ")
+        self.take(c, data[:-1] + bytes([data[-1] ^ 1]))
+        self.take(c, self.receipt(c, "VU2XZ"))
+        self.take(c, data)          # behind the one taken
+        self.take(c, c.packet(voip.KIND_RECEIPT, 7074000, bytes(voip.REPORT_BYTES)))
+        self.assertEqual(len(self.to(a)), 1)
 
     def test_a_call_to_one_not_online_is_told_off(self):
         a = self.radio(1, "VU2XZ")
