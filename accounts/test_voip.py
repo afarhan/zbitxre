@@ -271,6 +271,65 @@ class VoipTest(unittest.TestCase):
         self.assertEqual(self.to(b), self.to(b)[:3])
 
 
+    def test_a_callsign_is_a_number_above_every_frequency(self):
+        self.assertEqual(voip.call_hz("ZZZZZZ"), (1 << 32) - 1)
+        self.assertEqual(voip.call_hz("vu2ese-sbitx"), voip.call_hz("VU2ESE"))
+        self.assertNotEqual(voip.call_hz("VU2ES"), voip.call_hz("VU2ESE"))
+        self.assertGreater(voip.call_hz("0"), 1300000000)
+        for callsign in ("", "VU2ESEX", "VU2/P", "-sbitx", "VU2ÉSE"):
+            self.assertIsNone(voip.call_hz(callsign), callsign)
+        for callsign in ("A", "VU2ESE", "W1AW", "9W2ABC", "ZZZZZZ"):
+            self.assertEqual(voip.callsign_of_call(voip.call_hz(callsign)), callsign)
+
+    def test_a_call_reaches_the_account_called_alone_wherever_it_is_tuned(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE", 14200000)
+        b2 = self.radio(3, "vu2ese", 21090000)
+        c = self.radio(4, "VU3XYZ")
+        call = voip.call_hz("VU2ESE")
+        self.speak(a, hz=call, packets=3)
+        self.assertEqual(self.to(c), [])
+        self.assertEqual(self.to(a), [])
+        for radio in (b, b2):
+            got = self.to(radio)
+            self.assertEqual(len(got), 3)
+            _, _, callsign, hz, _ = voip.struct.unpack(
+                voip.HEAD, got[0][voip.STREAM_ID_BYTES:voip.STREAM_ID_BYTES + voip.HEAD_BYTES])
+            self.assertEqual((callsign.rstrip(b"\0"), hz), (b"VU2XZ", call))
+        # the caller stays in its channel, and its channel is not taken
+        self.assertEqual(a.stream.channel, 7074)
+        self.assertNotIn(7074, self.repeater.floors)
+        self.wait(voip.OVER_GAP_S + 0.1)
+        self.assertIn("VU2XZ spoke to VU2ESE", self.said[0])
+
+    def test_one_called_answers_by_calling_back(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE", 14200000)
+        self.speak(a, hz=voip.call_hz("VU2ESE"), packets=3)
+        self.wait(voip.OVER_GAP_S + 0.1)
+        self.speak(b, hz=voip.call_hz("VU2XZ"), packets=2)
+        self.assertEqual(len(self.to(a)), 2)
+
+    def test_a_call_to_one_not_online_is_told_off(self):
+        a = self.radio(1, "VU2XZ")
+        self.speak(a, hz=voip.call_hz("VU2ESE"), packets=3)
+        self.assertEqual(self.told_to(a).count("VOIP BUSY VU2ESE OFF"), 1)
+        self.assertEqual(self.sent, [])
+
+    def test_a_call_and_its_channel_do_not_stop_each_other(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE")
+        c = self.radio(3, "VU3XYZ")
+        self.speak(a, hz=voip.call_hz("VU2ESE"), packets=2)
+        self.speak(c, packets=2)
+        self.assertEqual(len(self.to(b)), 4)
+        self.assertNotIn("VOIP BUSY", " ".join(self.told_to(c)))
+
+    def test_tuned_to_a_call_keeps_the_radio_in_its_channel(self):
+        a = self.radio(1, "VU2XZ")
+        self.tuned(a, voip.call_hz("VU2ESE"))
+        self.assertEqual(a.stream.channel, 7074)
+
 class ServiceTest(unittest.TestCase):
     """remote.py's part: a radio that says ALLOWS voip is given a stream,
     and the packets go by its UDP port"""

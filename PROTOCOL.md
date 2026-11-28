@@ -590,8 +590,9 @@ every other radio in the channel, in place of its receiver, in any mode, while
 it receives; a program decoding the radio's sound, WSJT-X or fldigi, then
 has the speech in place of the band until it stops. The owner speaks by putting the radio in the mode `VOIP`
 and pressing the PTT, which in that mode sets `VOIP_TX` and not `TX`: the mode
-has no transmitter, and the radio program refuses `TX ON` in it. The first to
-speak holds the channel, for a minute at most. `VOIP` is kept from one start
+has no transmitter, and the radio program refuses `TX ON` in it. One who
+begins to speak while another speaks breaks in and takes the channel; there
+is no other gate, no wait after an over and no limit to one. `VOIP` is kept from one start
 to the next. `accounts/voip.py` says what the service does and why;
 `modems/modem_voip.c` and `rtp_voip.c` what the radio does.
 
@@ -604,9 +605,8 @@ The service answers with a stream:
     VOIP ROOM 7074 3                        the radio's channel, in kHz, and
                                             how many radios are in it
     VOIP BUSY VU3XYZ                        the owner's speech was not passed:
-                                            VU3XYZ holds the channel, or why,
-                                            one minute, wait, channel full,
-                                            service full
+                                            VU3XYZ broke in, or why, channel
+                                            full, service full
 
 How many are in a channel is all that is said of them: the author's rule,
 "that's the nature of ham radio: you have no idea who is listening". The
@@ -642,9 +642,7 @@ packets for each it is sent. Nothing is ever sent back to where a packet came
 from: a packet whose tag is wrong is answered by nothing, and speech goes
 only to radios on line, at the address their own tagged packets come from.
 A radio may send 50 packets a second, with a little more allowed for the
-internet's unevenness; a channel holds 50 radios; the radio that has just
-spoken waits three seconds before it may again, so that another may answer;
-and all channels together are sent no more than the service's ceiling,
+internet's unevenness; a channel holds 50 radios; and all channels together are sent no more than the service's ceiling,
 `voip_packets_a_second` in its settings, 2500, enough for one full channel
 (49 listeners at 50 packets a second). Every over is noted, with
 its callsign, channel and length.
@@ -654,6 +652,30 @@ daemon as RTP, the same as the radio's sound, to port 5007 on `127.0.0.1`.
 Another's comes back to the radio program's port 5006 under the label of kind
 3, with the speaker's callsign, which the radio shows in `VOIP_SPEAKER` while
 they speak.
+
+## Text, a word at a time
+
+The author's design of 14 November 2026, for the wifitalkie: text keyed in
+Morse, or typed, goes a word at a time, live, to a callsign or a room, and
+is heard at the far end as Morse. A radio that takes it says `text` among
+what it allows, `ALLOWS voip text`, and is told the service's time, in
+seconds since 1970, so that it needs no clock of its own:
+
+    TIME 1763112000
+
+It sends each word on the connection it keeps, and the service passes it to
+each radio that takes text and is that callsign, or is in that room, but
+the sender, and tells the sender how many had it:
+
+    TEXT VU2XZ 12 HELLO               radio: to a callsign, at 12 WPM
+    TEXT 7074 12 HELLO                radio: to the 7074 kHz room
+    TEXT VU2ESE VU2XZ 12 HELLO        service: a word, from whom, to what
+    TEXT SENT 1                       service: how many had it, 0 none
+    ERROR TEXT too fast               service: more than 5 words a second,
+                                      past a burst of 20
+
+A word is 1 to 40 printable characters without a space; the speed is 5 to
+60. Nothing is kept: one who is not on line misses it, as on the air.
 
 ## A new cookie
 

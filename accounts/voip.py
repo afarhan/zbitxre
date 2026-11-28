@@ -69,6 +69,22 @@ is sent to it, "zbitx-voip-down-1", so that a radio's own packet, copied
 on its way, cannot be sent back to it as another's. A packet numbered at
 or behind the last taken is dropped.
 
+A CALL BY CALLSIGN
+
+The frequency also carries a callsign, for speech to one account and not
+a room. From CALL_BASE, 2^32 less 37^6, up, it is a callsign of up to six
+letters and figures read as a number in base 37: a blank 0, the figures 1
+to 10, the letters 11 to 36. Every frequency below 1.729 GHz is as it was,
+and no two callsigns are the same number. Speech so addressed goes to the
+radios of the account with that callsign, wherever they are tuned, and to
+no other; the number is sent on as it came, so the radio hearing it knows
+it for a call to itself, and answers by calling the speaker's callsign
+back. A call has a floor of its own, by the callsign called, as a channel
+has, with the same breaking in; one to an account with no radio online is
+told VOIP BUSY <callsign> OFF. A packet of kind 0 with a call in it keeps
+the radio's address and its time, and does not move it from its channel.
+The talkie's voip_packet.c does the same reckoning.
+
 A radio sends kind 0 every quarter of a minute and when its dial moves:
 that keeps it in its channel, keeps its home router's way in open, and
 says where it is tuned. One not heard from for GONE_AFTER_S is let go.
@@ -106,11 +122,37 @@ BUSY_EVERY_S = 1.0
 HZ_A_CHANNEL = 1000
 # a packet that comes this long after the one before it is counted late
 LATE_S = 0.1
+CALL_LETTERS = 6
+CALL_RADIX = 37
+CALL_BASE = (1 << 32) - CALL_RADIX ** CALL_LETTERS
+CALL_ALPHABET = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 def channel_of(hz):
     """the dial rounded to the nearest kilohertz, in kilohertz"""
     return (hz + HZ_A_CHANNEL // 2) // HZ_A_CHANNEL
+
+
+def call_hz(callsign):
+    """the frequency that calls a callsign, or None if it cannot be called;
+    what follows a '-', a radio's name, is not part of it"""
+    callsign = callsign.split("-")[0].upper()
+    if not 0 < len(callsign) <= CALL_LETTERS or not callsign.isalnum() or not callsign.isascii():
+        return None
+    value = 0
+    for letter in callsign.ljust(CALL_LETTERS):
+        value = value * CALL_RADIX + CALL_ALPHABET.index(letter)
+    return CALL_BASE + value
+
+
+def callsign_of_call(hz):
+    """the callsign a frequency from CALL_BASE up calls"""
+    value = hz - CALL_BASE
+    letters = []
+    for _ in range(CALL_LETTERS):
+        value, digit = divmod(value, CALL_RADIX)
+        letters.append(CALL_ALPHABET[digit])
+    return "".join(reversed(letters)).rstrip()
 
 
 def key_for(words, cookie_key, nonce):
@@ -180,7 +222,8 @@ class Voip:
         self.streams = {}    # a stream's id -> its Stream
         self.stream_of = {}  # a radio's id -> its stream's id
         self.channels = {}   # a channel -> the streams in it
-        self.floors = {}     # a channel -> its Floor, while someone speaks
+        # a channel, or a callsign called, -> its Floor, while someone speaks
+        self.floors = {}
         self.usage = dict.fromkeys(("in", "out", "dropped", "overs"), 0)
 
     # a radio's VOIP going online and offline, from remote.py
@@ -257,6 +300,11 @@ class Voip:
             return
         stream.address = address
         stream.heard_at = now
+        if hz >= CALL_BASE:
+            if kind == KIND_SPEECH:
+                self.usage["in"] += 1
+                self.call(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now)
+            return
         if not self.join(stream, channel_of(hz), now):
             return
         if kind == KIND_SPEECH:
@@ -273,8 +321,22 @@ class Voip:
         stream.tokens -= 1
         return True
 
-    def speech(self, stream, hz, sound, now):
-        channel = stream.channel
+    def audience(self, room):
+        """who hears a room: a channel's radios, or a callsign's"""
+        if isinstance(room, str):
+            return [each for each in self.streams.values()
+                    if each.callsign.upper() == room]
+        return self.channels.get(room, ())
+
+    def call(self, stream, hz, sound, now):
+        callsign = callsign_of_call(hz)
+        if not self.audience(callsign):
+            self.drop(stream, callsign + " OFF", now)
+            return
+        self.speech(stream, hz, sound, now, callsign)
+
+    def speech(self, stream, hz, sound, now, room=None):
+        channel = stream.channel if room is None else room
         # an over that has had its gap is ended first, the speaker's own
         # among them: one who lets go of PTT and presses it again is
         # beginning another over, and waits as anyone does
@@ -306,7 +368,7 @@ class Voip:
             floor.longest_gap = max(floor.longest_gap, gap)
             if gap > LATE_S:
                 floor.late += 1
-        listeners = [member for member in self.channels[channel]
+        listeners = [member for member in self.audience(channel)
                      if member is not stream and member.address is not None]
         floor.heard_by = max(floor.heard_by, len(listeners))
         for member in listeners:
@@ -317,8 +379,10 @@ class Voip:
 
     def refusal(self, stream, channel, now):
         """why a radio may not take a free channel, or '' if it may"""
-        sending = sum(len(self.channels.get(each, ())) - 1 for each in self.floors)
-        if (sending + len(self.channels[channel]) - 1) * PACKETS_A_SECOND > self.ceiling:
+        sending = sum(len([each for each in self.audience(room) if each is not floor.stream])
+                      for room, floor in self.floors.items())
+        hearing = len([each for each in self.audience(channel) if each is not stream])
+        if (sending + hearing) * PACKETS_A_SECOND > self.ceiling:
             return "service full"
         return ""
 
@@ -344,9 +408,11 @@ class Voip:
             return
         self.usage["overs"] += 1
         seconds = ended - floor.began
-        self.say("voip: %s spoke on %d kHz for %d s, heard by %d; %d packets of %d, "
+        where = ("to " + channel if isinstance(channel, str)
+                 else "on %d kHz" % channel)
+        self.say("voip: %s spoke %s for %d s, heard by %d; %d packets of %d, "
                  "%d more than %d ms after the one before, the longest gap %d ms" % (
-                     floor.stream.callsign, channel, round(seconds), floor.heard_by,
+                     floor.stream.callsign, where, round(seconds), floor.heard_by,
                      floor.packets, round(seconds * PACKETS_A_SECOND) + 1, floor.late,
                      round(LATE_S * 1000), round(floor.longest_gap * 1000)))
 
