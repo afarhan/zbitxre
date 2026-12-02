@@ -251,6 +251,34 @@ class VoipTest(unittest.TestCase):
         self.speak_gsm(a, voip.call_hz("VU2ESE"))
         self.assertEqual(len(self.to(b)), voip.GSM_FRAMES)
 
+    @unittest.skipUnless(gsm.is_had(), "no libgsm")
+    def test_gsm_decoded_is_paced_twenty_milliseconds_apart(self):
+        timers = []   # (when, function)
+        self.repeater.later = lambda seconds, function: timers.append((self.now + seconds, function))
+        a = self.radio(1, "VU2TUV")
+        c = self.radio(3, "VU2SBX")
+        self.repeater.allow(1, {"voip", "gsm"})
+        began = self.now
+        sound = self.gsm_sound()
+        self.take(a, a.packet(voip.KIND_SPEECH, 7074000, sound, codec=voip.CODEC_GSM))
+        self.assertEqual(len(self.to(c)), 1, "the first at once")
+        # the next comes bunched, 50 ms after: its frames follow the first's
+        self.now += 0.05
+        self.take(a, a.packet(voip.KIND_SPEECH, 7074000, sound, codec=voip.CODEC_GSM))
+        whens = sorted(round(when - began, 3) for when, _ in timers)
+        self.assertEqual(whens, [round(0.02 * i, 3) for i in range(1, 20)])
+        for when, function in sorted(timers, key=lambda each: each[0]):
+            function()
+        got = self.to(c)
+        self.assertEqual(len(got), 20)
+        self.assertEqual([voip.struct.unpack(">I", each[24:28])[0] for each in got],
+                         list(range(1, 21)), "in turn")
+        # far behind, as after a long stall: begun again from now
+        timers.clear()
+        a.stream.paced_until = self.now + 5
+        self.take(a, a.packet(voip.KIND_SPEECH, 7074000, sound, codec=voip.CODEC_GSM))
+        self.assertEqual(len(self.to(c)), 21)
+
     def test_a_codec_not_its_lengths_is_dropped(self):
         a = self.radio(1, "VU2TUV")
         b = self.radio(2, "VU2ESE")

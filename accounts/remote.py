@@ -450,7 +450,9 @@ class Remote:
         self.callsign_of = {}      # a radio's id -> its account's callsign, while it is on line
         self.text_tokens = {}      # a radio's id -> (words it may yet send, when that was)
         self.voip = voip.Voip(self.send_voip, self.tell_radio, settings.voip_packets_a_second,
-                              lambda text: self.say(text))
+                              lambda text: self.say(text),
+                              lambda seconds, function:
+                                  asyncio.get_running_loop().call_later(seconds, function))
 
     def say(self, text):
         print("remote: %s" % text, flush=True)

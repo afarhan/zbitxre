@@ -137,6 +137,15 @@ a decoder of the speaker's own, begun afresh with each over. mu-law is
 sent as it came to all. The tokens, the over's count and its lateness are
 reckoned in frames of 20 ms, so that a GSM packet is ten of them.
 
+The ten of mu-law are sent twenty milliseconds apart, and each packet's
+after the last of the packet before, not all at once: the sBitx begins to
+play once 120 ms is waiting and cuts back what passes 400 ms, so ten at
+once every 200 ms played dry before each next and was heard to jitter, the
+author's ear of 3 December 2026. Paced, the sBitx's 120 ms rides over a
+GSM packet that comes late, and two that come together are spread out. A
+pacing more than PACED_MOST_S ahead begins again from now, so that the
+delay cannot grow. later(), from remote.py, is the event loop's timer.
+
 PRIVATE
 
 Reserved in the protocol and not yet used, the author's of 2 December
@@ -195,6 +204,8 @@ CODEC_OF_LENGTH = {PACKET_BYTES: CODEC_MULAW, GSM_PACKET_BYTES: CODEC_GSM,
                    PRIVATE_PACKET_BYTES: CODEC_GSM | PRIVATE}
 FRAMES_OF_CODEC = {CODEC_MULAW: 1, CODEC_GSM: GSM_FRAMES, CODEC_GSM | PRIVATE: GSM_FRAMES}
 FRAME_S = 0.02
+# how far ahead of now the decoded frames may be paced
+PACED_MOST_S = 0.6
 # a gap this long in a radio's speech ends its over
 OVER_GAP_S = 1.0
 CHANNEL_MOST = 50
@@ -285,8 +296,10 @@ class Stream:
         self.busy_told_at = None
         # what it says it takes, besides mu-law: "gsm", "private"
         self.takes = frozenset()
-        # its GSM decoded for those that take only mu-law, begun with each over
+        # its GSM decoded for those that take only mu-law, begun with each over,
+        # and when the last of its frames so decoded is to be sent
         self.decoder = None
+        self.paced_until = None
 
 
 class Floor:
@@ -305,10 +318,12 @@ class Floor:
 
 
 class Voip:
-    def __init__(self, send, tell, ceiling, say=lambda text: None):
+    def __init__(self, send, tell, ceiling, say=lambda text: None, later=None):
         """send(packet, address) puts a packet on the wire; tell(radio,
         line) says a line on a radio's connection; ceiling is the most
-        packets a second sent by all channels together"""
+        packets a second sent by all channels together; later(seconds,
+        function) calls it that much later, for decoded GSM's pacing"""
+        self.later = later
         self.send = send
         self.tell = tell
         self.say = say
@@ -515,6 +530,7 @@ class Voip:
         if stream.last_speech is None or now - stream.last_speech > OVER_GAP_S:
             stream.run_began = now
             stream.decoder = None
+            stream.paced_until = None
         stream.last_speech = now
         if floor is None:
             refusal = self.refusal(stream, channel, now)
@@ -542,7 +558,7 @@ class Voip:
         listeners = [member for member in self.audience(channel)
                      if member is not stream and member.address is not None]
         floor.heard_by = max(floor.heard_by, len(listeners))
-        decoded = None
+        decoding = []
         for member in listeners:
             if codec == CODEC_MULAW or (codec == CODEC_GSM and "gsm" in member.takes):
                 self.send_speech(member, stream, hz, sound, codec)
@@ -550,10 +566,29 @@ class Voip:
                 if "private" in member.takes:
                     self.send_speech(member, stream, hz, sound, codec)
             else:
-                if decoded is None:
-                    decoded = self.decode(stream, sound)
-                for each in decoded:
-                    self.send_speech(member, stream, hz, each, CODEC_MULAW)
+                decoding.append(member)
+        if decoding:
+            self.pace(stream, hz, self.decode(stream, sound), decoding, now)
+
+    def pace(self, stream, hz, frames, members, now):
+        """decoded frames of mu-law sent FRAME_S apart, after the speaker's
+        last so sent"""
+        begin = now if stream.paced_until is None else max(now, stream.paced_until)
+        if begin - now > PACED_MOST_S:
+            begin = now
+        stream.paced_until = begin + len(frames) * FRAME_S
+
+        def send(sound):
+            for member in members:
+                if member.address is not None and member.id in self.streams:
+                    self.send_speech(member, stream, hz, sound, CODEC_MULAW)
+
+        for i, sound in enumerate(frames):
+            delay = begin - now + i * FRAME_S
+            if self.later is None or delay <= 0:
+                send(sound)
+            else:
+                self.later(delay, lambda sound=sound: send(sound))
 
     def send_speech(self, member, stream, hz, sound, codec):
         member.sent = (member.sent + 1) % (1 << 32)
