@@ -24,6 +24,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gsm
 import voip
 
 COOKIE_KEY = "stretched"
@@ -44,9 +45,10 @@ class Radio:
         self.down_key = voip.key_for("zbitx-voip-down-1", COOKIE_KEY, self.nonce)
         self.said = 100
 
-    def packet(self, kind, hz, sound=bytes(voip.SOUND_BYTES), callsign="NOBODY"):
+    def packet(self, kind, hz, sound=bytes(voip.SOUND_BYTES), callsign="NOBODY",
+               codec=voip.CODEC_MULAW):
         self.said += 1
-        return voip.packet(self.id, self.up_key, kind, callsign, hz, self.said, sound)
+        return voip.packet(self.id, self.up_key, kind, callsign, hz, self.said, sound, codec)
 
 
 class VoipTest(unittest.TestCase):
@@ -195,6 +197,109 @@ class VoipTest(unittest.TestCase):
         self.tuned(a, 7074000, (7150000,))
         self.assertNotIn(a.stream, self.repeater.channels[7150])
         self.assertIn("VOIP BUSY channel full", self.told_to(a))
+
+    def gsm_sound(self, level=8000):
+        """200 ms of a 1 kHz tone, as ten GSM frames"""
+        import math
+        coder = gsm.Encoder()
+        samples = [int(level * math.sin(2 * math.pi * 1000 * i / 8000)) for i in range(1600)]
+        return b"".join(coder.frame(samples[i:i + 160]) for i in range(0, 1600, 160))
+
+    def speak_gsm(self, radio, hz=7074000, packets=1, codec=voip.CODEC_GSM):
+        sound = self.gsm_sound()
+        if codec & voip.PRIVATE:
+            sound = bytes(voip.NONCE_BYTES) + sound + bytes(voip.SEAL_BYTES)
+        for _ in range(packets):
+            self.take(radio, radio.packet(voip.KIND_SPEECH, hz, sound, codec=codec))
+            self.now += voip.GSM_FRAMES * voip.FRAME_S
+        return sound
+
+    def codec_of(self, data):
+        return data[voip.STREAM_ID_BYTES + 1]
+
+    @unittest.skipUnless(gsm.is_had(), "no libgsm")
+    def test_gsm_goes_as_it_came_to_who_takes_it_and_as_mu_law_to_the_rest(self):
+        a = self.radio(1, "VU2TUV")
+        b = self.radio(2, "VU2ESE")
+        c = self.radio(3, "VU2SBX")
+        self.repeater.allow(1, {"voip", "gsm"})
+        self.repeater.allow(2, {"voip", "text", "gsm"})
+        sound = self.speak_gsm(a)
+        got = self.to(b)
+        self.assertEqual([len(each) for each in got], [voip.GSM_PACKET_BYTES])
+        self.assertEqual(self.codec_of(got[0]), voip.CODEC_GSM)
+        self.assertEqual(got[0][voip.STREAM_ID_BYTES + voip.HEAD_BYTES:-voip.TAG_BYTES], sound)
+        self.assertEqual(got[0][-voip.TAG_BYTES:], voip.tag_of(b.down_key, got[0][:-voip.TAG_BYTES]))
+        # the sBitx: ten of mu-law, numbered in turn, the tone heard at its level
+        got = self.to(c)
+        self.assertEqual([len(each) for each in got], [voip.PACKET_BYTES] * voip.GSM_FRAMES)
+        self.assertEqual({self.codec_of(each) for each in got}, {voip.CODEC_MULAW})
+        self.assertEqual([voip.struct.unpack(">I", each[24:28])[0] for each in got],
+                         list(range(1, 11)))
+        self.assertEqual(got[0][10:16], b"VU2TUV")
+        peak = max(abs(gsm.linear_of_ulaw(byte)) for byte in got[5][28:188])
+        self.assertTrue(6000 < peak < 10000, "the tone decoded at %d" % peak)
+        # a mu-law speaker is mu-law to all, the talkie taking GSM too
+        self.speak(c)
+        self.assertEqual(len(self.to(b)[-1]), voip.PACKET_BYTES)
+
+    @unittest.skipUnless(gsm.is_had(), "no libgsm")
+    def test_a_gsm_call_is_decoded_for_a_radio_that_takes_only_mu_law(self):
+        a = self.radio(1, "VU2TUV")
+        b = self.radio(2, "VU2ESE", 14074000)
+        self.repeater.allow(1, {"voip", "gsm"})
+        self.speak_gsm(a, voip.call_hz("VU2ESE"))
+        self.assertEqual(len(self.to(b)), voip.GSM_FRAMES)
+
+    def test_a_codec_not_its_lengths_is_dropped(self):
+        a = self.radio(1, "VU2TUV")
+        b = self.radio(2, "VU2ESE")
+        self.repeater.allow(2, {"voip", "gsm"})
+        self.take(a, a.packet(voip.KIND_SPEECH, 7074000, codec=voip.CODEC_GSM))
+        self.take(a, a.packet(voip.KIND_SPEECH, 7074000, bytes(voip.GSM_SOUND_BYTES)))
+        self.take(a, a.packet(voip.KIND_TUNED, 7074000, bytes(voip.GSM_SOUND_BYTES),
+                              codec=voip.CODEC_GSM))
+        self.assertEqual(self.to(b), [])
+
+    def test_gsm_costs_ten_frames_of_tokens(self):
+        a = self.radio(1, "VU2TUV")
+        b = self.radio(2, "VU2ESE")
+        self.repeater.allow(2, {"voip", "gsm"})
+        # five a second keep up for a while, as they should
+        self.speak_gsm(a, packets=50)
+        self.assertEqual(len(self.to(b)), 50)
+        # more than the burst at once is not passed
+        sound = self.gsm_sound()
+        for _ in range(8):
+            self.take(a, a.packet(voip.KIND_SPEECH, 7074000, sound, codec=voip.CODEC_GSM))
+        self.assertLess(len(self.to(b)), 50 + 8)
+        self.assertGreaterEqual(len(self.to(b)), 50 + voip.BURST // voip.GSM_FRAMES - 1)
+
+    def test_private_goes_unopened_to_who_takes_it_alone(self):
+        a = self.radio(1, "VU2TUV")
+        b = self.radio(2, "VU2ESE")
+        c = self.radio(3, "VU2GSM")
+        d = self.radio(4, "VU2SBX")
+        self.repeater.allow(1, {"voip", "gsm", "private"})
+        self.repeater.allow(2, {"voip", "gsm", "private"})
+        self.repeater.allow(3, {"voip", "gsm"})
+        sound = self.speak_gsm(a, codec=voip.CODEC_GSM | voip.PRIVATE)
+        got = self.to(b)
+        self.assertEqual([len(each) for each in got], [voip.PRIVATE_PACKET_BYTES])
+        self.assertEqual(self.codec_of(got[0]), voip.CODEC_GSM | voip.PRIVATE)
+        self.assertEqual(got[0][voip.STREAM_ID_BYTES + voip.HEAD_BYTES:-voip.TAG_BYTES], sound)
+        self.assertEqual(self.to(c), [])
+        self.assertEqual(self.to(d), [])
+
+    @unittest.skipUnless(gsm.is_had(), "no libgsm")
+    def test_an_over_in_gsm_is_counted_in_frames_and_not_late(self):
+        a = self.radio(1, "VU2TUV")
+        self.radio(2, "VU2ESE")
+        self.speak_gsm(a, packets=10)
+        self.wait(voip.OVER_GAP_S + 1)
+        said = [each for each in self.said if "spoke" in each][-1]
+        self.assertIn("100 frames", said)
+        self.assertIn(", 0 more than", said)
 
     def test_a_forged_packet_is_answered_by_nothing(self):
         a = self.radio(1, "VU2ESE")

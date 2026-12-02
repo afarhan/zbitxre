@@ -125,6 +125,28 @@ is the speaker's, so it knows which room it came from; two rooms speaking
 at once both come, and it chooses. A call in a packet of kind 0 changes
 nothing of it.
 
+GSM, FOR MOBILE DATA
+
+The author's design of 2 December 2026: speech as GSM 06.10, codec 1, ten
+frames of 33 bytes and 200 ms to a packet of GSM_PACKET_BYTES, 366, five a
+second, about 15 kbit/s where mu-law's is 78, so that a talkie on mobile
+data keeps up. A radio that says "gsm" among what it allows, allow(), is
+sent GSM as it came; one that does not, the sBitx's daemon and the radios
+of before, is sent each GSM packet decoded, gsm.py, as ten of mu-law, from
+a decoder of the speaker's own, begun afresh with each over. mu-law is
+sent as it came to all. The tokens, the over's count and its lateness are
+reckoned in frames of 20 ms, so that a GSM packet is ten of them.
+
+PRIVATE
+
+Reserved in the protocol and not yet used, the author's of 2 December
+2026: the codec's top bit, PRIVATE, says that the sound is encrypted by
+the talkies, end to end, with a passphrase the service never knows. Codec
+0x81 is private GSM, in a packet of PRIVATE_PACKET_BYTES, 382: an eight
+byte nonce, the ten frames encrypted, an eight byte seal. It is passed on
+unopened, never decoded, and only to radios that say "private" among what
+they allow, never an sBitx, whose speech may go on the air.
+
 A radio sends kind 0 every quarter of a minute and when its dial moves:
 that keeps it in its channel, keeps its home router's way in open, and
 says where it is tuned. One not heard from for GONE_AFTER_S is let go.
@@ -140,6 +162,8 @@ import hashlib
 import hmac
 import struct
 
+import gsm
+
 STREAM_ID_BYTES = 8
 CALLSIGN_BYTES = 10
 SOUND_BYTES = 160
@@ -154,7 +178,23 @@ KIND_SPEECH = 3
 KIND_RECEIPT = 5
 CODEC_MULAW = 0
 PACKETS_A_SECOND = 50
-BURST = 25
+# frames of 20 ms a radio may send at once over its rate, for the
+# internet's unevenness; four GSM packets bunched by mobile data
+BURST = 40
+CODEC_GSM = 1
+# the codec's top bit: the sound is encrypted by the talkies
+PRIVATE = 0x80
+GSM_FRAMES = 10
+GSM_SOUND_BYTES = GSM_FRAMES * gsm.FRAME_BYTES
+GSM_PACKET_BYTES = STREAM_ID_BYTES + HEAD_BYTES + GSM_SOUND_BYTES + TAG_BYTES
+NONCE_BYTES = 8
+SEAL_BYTES = 8
+PRIVATE_PACKET_BYTES = GSM_PACKET_BYTES + NONCE_BYTES + SEAL_BYTES
+# the codecs a packet of speech may have, by its length, and its frames
+CODEC_OF_LENGTH = {PACKET_BYTES: CODEC_MULAW, GSM_PACKET_BYTES: CODEC_GSM,
+                   PRIVATE_PACKET_BYTES: CODEC_GSM | PRIVATE}
+FRAMES_OF_CODEC = {CODEC_MULAW: 1, CODEC_GSM: GSM_FRAMES, CODEC_GSM | PRIVATE: GSM_FRAMES}
+FRAME_S = 0.02
 # a gap this long in a radio's speech ends its over
 OVER_GAP_S = 1.0
 CHANNEL_MOST = 50
@@ -209,8 +249,9 @@ def tag_of(key, body):
     return hmac.new(key, body, hashlib.sha256).digest()[:TAG_BYTES]
 
 
-def packet(stream_id, key, kind, callsign, hz, number, sound=bytes(SOUND_BYTES)):
-    body = stream_id + struct.pack(HEAD, kind, CODEC_MULAW,
+def packet(stream_id, key, kind, callsign, hz, number, sound=bytes(SOUND_BYTES),
+           codec=CODEC_MULAW):
+    body = stream_id + struct.pack(HEAD, kind, codec,
                                    callsign.encode()[:CALLSIGN_BYTES], hz, number) + sound
     return body + tag_of(key, body)
 
@@ -242,6 +283,10 @@ class Stream:
         self.run_began = None
         self.last_speech = None
         self.busy_told_at = None
+        # what it says it takes, besides mu-law: "gsm", "private"
+        self.takes = frozenset()
+        # its GSM decoded for those that take only mu-law, begun with each over
+        self.decoder = None
 
 
 class Floor:
@@ -274,6 +319,7 @@ class Voip:
         # a channel, or a callsign called, -> its Floor, while someone speaks
         self.floors = {}
         self.usage = dict.fromkeys(("in", "out", "dropped", "overs", "receipts"), 0)
+        self.is_gsm_missing_said = False
 
     # a radio's VOIP going online and offline, from remote.py
 
@@ -288,6 +334,12 @@ class Voip:
         stream = self.streams.pop(self.stream_of.pop(radio, None), None)
         if stream is not None:
             self.leave(stream, None)
+
+    def allow(self, radio, words):
+        """what a radio takes besides mu-law, from what it allows"""
+        stream = self.streams.get(self.stream_of.get(radio))
+        if stream is not None:
+            stream.takes = frozenset(words) & {"gsm", "private"}
 
     @staticmethod
     def listened(sound):
@@ -356,9 +408,10 @@ class Voip:
     # a packet
 
     def take(self, data, address, now):
-        """a packet of PACKET_BYTES from the UDP port: dropped, without a
-        word to where it came from, unless it is a stream's, its tag is
-        right and its number is ahead"""
+        """a packet of PACKET_BYTES, or of speech in GSM, from the UDP port:
+        dropped, without a word to where it came from, unless it is a
+        stream's, its tag is right, its number is ahead and its codec is
+        its length's"""
         stream = self.streams.get(data[:STREAM_ID_BYTES])
         if stream is None:
             return
@@ -369,10 +422,12 @@ class Voip:
             HEAD, data[STREAM_ID_BYTES:STREAM_ID_BYTES + HEAD_BYTES])
         if stream.last is not None and not 0 < (number - stream.last) % (1 << 32) < AHEAD_MOST:
             return
-        if kind not in (KIND_TUNED, KIND_SPEECH) or codec != CODEC_MULAW:
+        if kind not in (KIND_TUNED, KIND_SPEECH) or codec != CODEC_OF_LENGTH.get(len(data)):
+            return
+        if kind == KIND_TUNED and codec != CODEC_MULAW:
             return
         stream.last = number
-        if not self.has_tokens(stream, now):
+        if not self.has_tokens(stream, now, FRAMES_OF_CODEC[codec]):
             self.usage["dropped"] += 1
             return
         stream.address = address
@@ -380,7 +435,7 @@ class Voip:
         if hz >= CALL_BASE:
             if kind == KIND_SPEECH:
                 self.usage["in"] += 1
-                self.call(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now)
+                self.call(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now, codec)
             return
         if not self.join(stream, channel_of(hz), now):
             return
@@ -391,7 +446,8 @@ class Voip:
                 self.place(stream, now)
         if kind == KIND_SPEECH:
             self.usage["in"] += 1
-            self.speech(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now)
+            self.speech(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now,
+                        codec=codec)
 
     def take_receipt(self, data, address, now):
         """a receipt of RECEIPT_BYTES: checked as a packet is, then sent on
@@ -423,14 +479,14 @@ class Voip:
                              member.sent, report), member.address)
             self.usage["receipts"] += 1
 
-    def has_tokens(self, stream, now):
+    def has_tokens(self, stream, now, frames=1):
         if stream.tokens_at is not None:
             stream.tokens = min(BURST, stream.tokens
                                 + (now - stream.tokens_at) * PACKETS_A_SECOND)
         stream.tokens_at = now
-        if stream.tokens < 1:
+        if stream.tokens < frames:
             return False
-        stream.tokens -= 1
+        stream.tokens -= frames
         return True
 
     def audience(self, room):
@@ -440,14 +496,14 @@ class Voip:
                     if each.callsign.upper() == room]
         return self.channels.get(room, ())
 
-    def call(self, stream, hz, sound, now):
+    def call(self, stream, hz, sound, now, codec=CODEC_MULAW):
         callsign = callsign_of_call(hz)
         if not self.audience(callsign):
             self.drop(stream, callsign + " OFF", now)
             return
-        self.speech(stream, hz, sound, now, callsign)
+        self.speech(stream, hz, sound, now, callsign, codec)
 
-    def speech(self, stream, hz, sound, now, room=None):
+    def speech(self, stream, hz, sound, now, room=None, codec=CODEC_MULAW):
         channel = stream.channel if room is None else room
         # an over that has had its gap is ended first, the speaker's own
         # among them: one who lets go of PTT and presses it again is
@@ -458,6 +514,7 @@ class Voip:
             floor = None
         if stream.last_speech is None or now - stream.last_speech > OVER_GAP_S:
             stream.run_began = now
+            stream.decoder = None
         stream.last_speech = now
         if floor is None:
             refusal = self.refusal(stream, channel, now)
@@ -473,21 +530,47 @@ class Voip:
                 return
             self.end_over(channel, now)
             floor = self.floors[channel] = Floor(stream, now)
+        frames = FRAMES_OF_CODEC[codec]
         gap = now - floor.last_at
         floor.last_at = now
-        floor.packets += 1
-        if floor.packets > 1:
+        if floor.packets > 0:
             floor.longest_gap = max(floor.longest_gap, gap)
-            if gap > LATE_S:
+            # late: after the sound the one before held, and LATE_S more
+            if gap > LATE_S + (frames - 1) * FRAME_S:
                 floor.late += 1
+        floor.packets += frames
         listeners = [member for member in self.audience(channel)
                      if member is not stream and member.address is not None]
         floor.heard_by = max(floor.heard_by, len(listeners))
+        decoded = None
         for member in listeners:
-            member.sent = (member.sent + 1) % (1 << 32)
-            self.send(packet(member.id, member.down_key, KIND_SPEECH, stream.callsign, hz,
-                             member.sent, sound), member.address)
-            self.usage["out"] += 1
+            if codec == CODEC_MULAW or (codec == CODEC_GSM and "gsm" in member.takes):
+                self.send_speech(member, stream, hz, sound, codec)
+            elif codec & PRIVATE:
+                if "private" in member.takes:
+                    self.send_speech(member, stream, hz, sound, codec)
+            else:
+                if decoded is None:
+                    decoded = self.decode(stream, sound)
+                for each in decoded:
+                    self.send_speech(member, stream, hz, each, CODEC_MULAW)
+
+    def send_speech(self, member, stream, hz, sound, codec):
+        member.sent = (member.sent + 1) % (1 << 32)
+        self.send(packet(member.id, member.down_key, KIND_SPEECH, stream.callsign, hz,
+                         member.sent, sound, codec), member.address)
+        self.usage["out"] += 1
+
+    def decode(self, stream, sound):
+        """a speaker's GSM as mu-law, ten packets' sound; none without libgsm"""
+        if not gsm.is_had():
+            if not self.is_gsm_missing_said:
+                self.is_gsm_missing_said = True
+                self.say("voip: no libgsm, so GSM speech goes to radios that take GSM alone")
+            return []
+        if stream.decoder is None:
+            stream.decoder = gsm.Decoder()
+        return stream.decoder.ulaw(sound)
 
     def refusal(self, stream, channel, now):
         """why a radio may not take a free channel, or '' if it may"""
@@ -522,7 +605,7 @@ class Voip:
         seconds = ended - floor.began
         where = ("to " + channel if isinstance(channel, str)
                  else "on %d kHz" % channel)
-        self.say("voip: %s spoke %s for %d s, heard by %d; %d packets of %d, "
+        self.say("voip: %s spoke %s for %d s, heard by %d; %d frames of %d, "
                  "%d more than %d ms after the one before, the longest gap %d ms" % (
                      floor.stream.callsign, where, round(seconds), floor.heard_by,
                      floor.packets, round(seconds * PACKETS_A_SECOND) + 1, floor.late,

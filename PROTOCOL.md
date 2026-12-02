@@ -648,6 +648,58 @@ in the packet sent every fifteen seconds, the list is had again after the
 service restarts. The author's design of 2 December 2026, for the
 wifitalkie's F1, F2 and F3.
 
+**GSM, for mobile data.** The author's design of 2 December 2026. A radio
+that says `gsm` among what it allows, `ALLOWS voip text gsm`, may send its
+speech as GSM 06.10, codec 1, ten frames of 33 bytes, 200 ms, to a packet:
+
+    8 bytes     the stream's id
+    1 byte      kind: 3 speech
+    1 byte      codec: 1, GSM 06.10, ten frames of 20 ms
+    10 bytes    callsign, with noughts after it
+    4 bytes     the frequency, as above
+    4 bytes     the packet's number, as above
+    330 bytes   ten frames, each the 33 bytes of GSM 06.10's own packing
+    8 bytes     the tag, as above
+
+366 bytes in all, five a second, about 15 kbit/s, where µ-law is 78: a
+radio on mobile data can keep up. It costs 200 ms more in the talkie and
+a little more queue in the listener. The service sends a GSM packet as it
+came to each radio in the room that allows `gsm`, and to each that does
+not, the sBitx's daemon and the radios of before, decodes it and sends
+the ten frames as ten packets of µ-law; a µ-law speaker is sent as µ-law
+to all, a radio that allows `gsm` playing both. The throttle and the
+counts are in frames of 20 ms, so a GSM packet is ten of them; a receipt
+counts frames heard, as it counted packets, fifty a second. The service
+decodes with libgsm (`accounts/gsm.py`). The sBitx's daemon may carry GSM
+itself in a later release, encoding and decoding at its link to the
+service while the radio program goes on with mu-law; it then says `gsm`
+and is sent GSM, and the service's decoding is left for the radios of
+before.
+
+**Private speech, planned and not yet built.** The top bit of the codec
+byte, `0x80`, says the sound is encrypted: codec `0x81` is private GSM. It
+is inside the tag, so the service cannot change it unseen. Its packet is
+382 bytes, the sound field 346:
+
+    8 bytes     the speaker's own nonce: four random at the over's start,
+                four counted up, as the service numbers packets afresh
+    330 bytes   the ten frames, encrypted, AES-128 in counter mode
+    8 bytes     the seal: HMAC-SHA256, its first eight bytes, of the codec,
+                the frequency, the nonce and the frames encrypted
+
+The keys come from a passphrase that each talkie keeps against a callsign
+or a frequency, never sent and never known to the service. A call is
+sealed with the passphrase kept against the callsign called, and opened
+with the one kept against the speaker's; a room's with the one kept
+against its frequency. So two groups or more may speak privately in one
+room, each hearing only its own: a packet whose seal is wrong for the
+passphrase held, or for which none is held, is dropped unheard. The
+service passes a private packet on unopened, and only to radios that say
+`private` among what they allow, the wifitalkies; it never decodes one, so
+an sBitx, whose speech may go on the air where encryption is not allowed,
+and the website, are never sent one, even an sBitx that takes GSM.
+How each key is made from the passphrase is to be settled when it is built.
+
 **A call by callsign.** A frequency from 2^32 less 37^6 (1.729 GHz) up is not
 a frequency but a callsign of up to six letters and figures, read as a number
 in base 37: a blank 0, the figures 1 to 10, the letters 11 to 36. Speech so

@@ -261,6 +261,11 @@ radios what it says to tell them. A radio removed on the website, given a
 new cookie there, or whose owner is suspended, is let go within
 REVOKED_LOOK_S, its stream with it.
 
+A radio that says "gsm" among what it allows may speak GSM 06.10, ten
+frames to a packet of 366 bytes, and is sent it so; one that says
+"private" is sent private speech, encrypted by the talkies, which none
+other is (voip.py). The packets' lengths tell them from the rest.
+
 TEXT, A WORD AT A TIME
 
 The author's design of 14 November 2026, for the wifitalkie: text keyed in
@@ -356,7 +361,7 @@ REQUEST_LONGEST = 8192
 PAGE_QUIET_S = 20
 USAGE_EVERY_S = 300
 ALLOWED_OF_OLD = frozenset(("remote", "streaming"))
-ALLOWED_WORDS = frozenset(("remote", "streaming", "voip", "text"))
+ALLOWED_WORDS = frozenset(("remote", "streaming", "voip", "text", "gsm", "private"))
 # a word of text: to a callsign or a room's kHz, at a speed, one word
 TEXT_LINE = re.compile(r"^TEXT ([A-Z0-9/]{3,10}|[0-9]{1,6}) ([0-9]{1,2}) ([!-~]{1,40})$")
 TEXT_WPM_LEAST = 5
@@ -987,6 +992,7 @@ class Remote:
             db.execute("update radios set streaming = ? where id = ?",
                        (1 if "streaming" in allowed else 0, radio))
         self.allow_voip(radio, "voip" in allowed)
+        self.voip.allow(radio, allowed)
         if "streaming" in allowed:
             return
         for listener in list(self.listeners.get(radio, ())):
@@ -1263,7 +1269,7 @@ class Remote:
 
         class Sound(asyncio.DatagramProtocol):
             def datagram_received(self, data, address):
-                if len(data) == voip.PACKET_BYTES:
+                if len(data) in voip.CODEC_OF_LENGTH:
                     remote.voip.take(data, address, time.monotonic())
                 elif len(data) == voip.RECEIPT_BYTES:
                     remote.voip.take_receipt(data, address, time.monotonic())

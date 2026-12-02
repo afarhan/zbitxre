@@ -22,6 +22,7 @@ has not been added there, so the tests that add one take that long each.
 import asyncio
 import hashlib
 import hmac
+import math
 import os
 import secrets
 import shutil
@@ -1212,6 +1213,43 @@ class RemoteTest(unittest.TestCase):
                       "VOIP_STATUS did not say OFFLINE")
         self.wait_for(lambda: len(self.remote.voip.streams) == 1,
                       "the service kept the first radio's stream")
+
+    @unittest.skipUnless(remote.voip.gsm.is_had(), "no libgsm")
+    def test_a_talkie_speaking_gsm_is_heard_by_an_sbitx_as_ever(self):
+        self.switch_on_and_add()
+        self.radio.set("VOIP", "ONLINE")
+        self.wait_for(lambda: self.radio.controls.get("VOIP_STATUS") == "7074 KHZ, 1 HERE",
+                      "the sBitx was not put in its channel")
+        other = self.make_account("VU3XYZ", "xyz@example.org")
+        talkie = self.talkie(other, "talkie", "pqrs-tuvw-xyza")
+        talkie.say("ALLOWS voip text gsm")
+        words = talkie.read_until("VOIP STREAM").split()
+        stream, nonce = bytes.fromhex(words[2]), words[3]
+        up = remote.voip.key_for("zbitx-voip-up-1", talkie.key, nonce)
+        sending = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sending.sendto(remote.voip.packet(stream, up, remote.voip.KIND_TUNED, "", 7074000, 1),
+                       ("127.0.0.1", self.port))
+        self.wait_for(lambda: self.radio.controls.get("VOIP_STATUS") == "7074 KHZ, 2 HERE",
+                      "the talkie did not come into the room")
+        # two seconds of a steady 1 kHz, as GSM, ten frames to a packet
+        coder = remote.voip.gsm.Encoder()
+        tone = [int(8000 * math.sin(2 * math.pi * 1000 * i / 8000)) for i in range(1600)]
+        sound = b"".join(coder.frame(tone[i:i + 160]) for i in range(0, 1600, 160))
+        self.microphone.settimeout(5)
+        for number in range(2, 12):
+            sending.sendto(remote.voip.packet(stream, up, remote.voip.KIND_SPEECH, "", 7074000,
+                                              number, sound, remote.voip.CODEC_GSM),
+                           ("127.0.0.1", self.port))
+            time.sleep(0.2)
+        got = [self.microphone.recv(4000) for _ in range(40)]
+        for packet in got:
+            self.assertEqual(len(packet), 11 + 12 + 1920)
+            self.assertEqual(packet[0], 3, "not labelled as speech to be heard")
+            self.assertEqual(packet[1:11].rstrip(b"\0"), b"VU3XYZ")
+        peak = max(abs(sample) for sample in struct.unpack(">960h", got[-1][-1920:]))
+        self.assertTrue(4000 < peak < 12000, "the tone came at %d" % peak)
+        sending.close()
+        talkie.close()
 
     def talkie(self, account, suffix, cookie):
         ok, told = self.service.radio_add(account, suffix, cookie)
