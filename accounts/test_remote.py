@@ -1252,6 +1252,20 @@ class RemoteTest(unittest.TestCase):
         b.say("TEXT 7074 20 73")
         self.assertEqual(a.read_until("TEXT"), "TEXT VU3XYZ 7074 20 73")
         self.assertEqual(b.read_until("TEXT"), "TEXT SENT 1")
+        # a room listened to, its frequency in a packet of kind 0: its text
+        # is had as well
+        for talkie, callsign, hz, listening in ((a, "VU2ESE", 7074000, 7150000),
+                                                (b, "VU3XYZ", 7150000, 0)):
+            stream, nonce = streams[talkie]
+            up = remote.voip.key_for("zbitx-voip-up-1", talkie.key, nonce)
+            sound = remote.voip.struct.pack(">I", listening) + bytes(remote.voip.SOUND_BYTES - 4)
+            sending.sendto(remote.voip.packet(stream, up, remote.voip.KIND_TUNED, callsign,
+                                              hz, 2, sound), ("127.0.0.1", self.port))
+        self.wait_for(lambda: len(self.remote.voip.channels.get(7150, ())) == 2,
+                      "the talkie listening did not come into the room")
+        b.say("TEXT 7150 20 QRZ")
+        self.assertEqual(a.read_until("TEXT"), "TEXT VU3XYZ 7150 20 QRZ")
+        self.assertEqual(b.read_until("TEXT"), "TEXT SENT 1")
         # what is not a word, and too many words, are refused
         a.say("TEXT VU3XYZ 99 HELLO")
         self.assertTrue(a.read_until("ERROR TEXT").startswith("ERROR TEXT expected"))

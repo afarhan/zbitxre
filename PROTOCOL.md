@@ -636,6 +636,18 @@ keeps the way back through the owner's router open. It leaves the callsign
 empty; the service writes in the speaker's, from the account the radio
 belongs to, and never takes the radio's word for it.
 
+**More rooms to listen to.** A packet of kind 0 has no sound, so a radio
+may put there the frequencies it listens to besides its dial, three at
+most, each in four bytes, the more significant first, in Hz, and noughts
+after; all noughts, as the daemon sends, is none. The radio is then in
+each of those channels as in its dial's: it hears whoever speaks there,
+is counted in their `VOIP ROOM`, and is sent their text, but speaks only
+on its dial's. A packet it is sent says the speaker's frequency, so it
+knows which room it came from; two rooms speaking at once both come. Being
+in the packet sent every fifteen seconds, the list is had again after the
+service restarts. The author's design of 2 December 2026, for the
+wifitalkie's F1, F2 and F3.
+
 **A call by callsign.** A frequency from 2^32 less 37^6 (1.729 GHz) up is not
 a frequency but a callsign of up to six letters and figures, read as a number
 in base 37: a blank 0, the figures 1 to 10, the letters 11 to 36. Speech so

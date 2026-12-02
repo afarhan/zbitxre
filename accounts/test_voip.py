@@ -71,8 +71,11 @@ class VoipTest(unittest.TestCase):
         else:
             self.repeater.take(data, address or radio.address, self.now)
 
-    def tuned(self, radio, hz):
-        self.take(radio, radio.packet(voip.KIND_TUNED, hz))
+    def tuned(self, radio, hz, listening=()):
+        sound = bytearray(voip.SOUND_BYTES)
+        for i, each in enumerate(listening):
+            sound[4 * i:4 * i + 4] = voip.struct.pack(">I", each)
+        self.take(radio, radio.packet(voip.KIND_TUNED, hz, bytes(sound)))
 
     def speak(self, radio, hz=7074000, packets=1, sound=b"\x55" * voip.SOUND_BYTES):
         for _ in range(packets):
@@ -124,6 +127,74 @@ class VoipTest(unittest.TestCase):
         self.assertEqual(self.told_to(b)[-1], "VOIP ROOM 14074 1")
         self.repeater.close(1)
         self.assertNotIn(7074, self.repeater.channels)
+
+    def hz_of(self, data):
+        return voip.struct.unpack(">I", data[20:24])[0]
+
+    def test_a_radio_hears_the_channels_it_listens_to_as_well_as_its_own(self):
+        a = self.radio(1, "VU2ESE")
+        b = self.radio(2, "VU3XYZ", 7150000)
+        c = self.radio(3, "VU2ABC", 14230000)
+        d = self.radio(4, "VU2DEF", 21090000)
+        self.tuned(a, 7074000, (7150000, 14230400))
+        # counted in each, told each count
+        self.assertIn("VOIP ROOM 7150 2", self.told_to(a))
+        self.assertIn("VOIP ROOM 14230 2", self.told_to(a))
+        self.assertEqual(self.told_to(b)[-1], "VOIP ROOM 7150 2")
+        self.speak(b, 7150000)
+        self.speak(c, 14230000)
+        self.speak(d, 21090000)
+        self.assertEqual([self.hz_of(each) for each in self.to(a)], [7150000, 14230000])
+        self.assertEqual(self.to(a)[0][10:16], b"VU3XYZ")
+        # it still speaks on its dial's alone
+        self.speak(a)
+        self.assertEqual([len(self.to(each)) for each in (b, c, d)], [0, 0, 0])
+        # its dial moved: it listens on, and is in its new dial's
+        self.tuned(a, 21090000, (7150000, 14230000))
+        self.assertNotIn(7074, self.repeater.channels)
+        self.assertEqual(self.told_to(d)[-1], "VOIP ROOM 21090 2")
+        self.assertIn(a.stream, self.repeater.channels[7150])
+        # none: it leaves them, their counts told
+        self.tuned(a, 21090000)
+        self.assertEqual(self.told_to(b)[-1], "VOIP ROOM 7150 1")
+        self.assertEqual(self.told_to(c)[-1], "VOIP ROOM 14230 1")
+        self.assertEqual(self.repeater.channels[21090], {a.stream, d.stream})
+
+    def test_a_radio_listening_to_its_own_dials_channel_is_in_it_once(self):
+        a = self.radio(1, "VU2ESE")
+        b = self.radio(2, "VU3XYZ")
+        self.tuned(a, 7074000, (7074000,))
+        self.speak(b)
+        self.assertEqual(len(self.to(a)), 1)
+        self.assertEqual(self.told_to(b)[-1], "VOIP ROOM 7074 2")
+
+    def test_a_call_and_speech_leave_the_rooms_listened_to_as_they_are(self):
+        a = self.radio(1, "VU2ESE")
+        b = self.radio(2, "VU3XYZ", 7150000)
+        self.tuned(a, 7074000, (7150000,))
+        self.take(a, a.packet(voip.KIND_TUNED, voip.call_hz("VU3XYZ")))
+        self.speak(a)
+        self.assertIn(a.stream, self.repeater.channels[7150])
+
+    def test_the_rooms_listened_to_come_back_after_a_radio_is_let_go_for_silence(self):
+        a = self.radio(1, "VU2ESE")
+        self.tuned(a, 7074000, (7150000,))
+        b = self.radio(2, "VU3XYZ", 7150000)
+        self.wait(voip.GONE_AFTER_S + 1)
+        self.tuned(b, 7150000)
+        self.assertNotIn(a.stream, self.repeater.channels.get(7150, ()))
+        self.tuned(a, 7074000, (7150000,))
+        self.assertIn(a.stream, self.repeater.channels[7150])
+        self.repeater.close(1)
+        self.assertEqual(self.repeater.channels[7150], {b.stream})
+
+    def test_a_full_channel_is_not_listened_to(self):
+        for number in range(voip.CHANNEL_MOST):
+            self.radio(10 + number, "VU2A%02d" % number, 7150000)
+        a = self.radio(1, "VU2ESE")
+        self.tuned(a, 7074000, (7150000,))
+        self.assertNotIn(a.stream, self.repeater.channels[7150])
+        self.assertIn("VOIP BUSY channel full", self.told_to(a))
 
     def test_a_forged_packet_is_answered_by_nothing(self):
         a = self.radio(1, "VU2ESE")

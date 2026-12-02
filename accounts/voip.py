@@ -106,6 +106,25 @@ the listener are in turn with the listener's other packets, and the
 tokens are the same. Radios of before, and the sBitx's daemon, never see
 one: a packet of any other length than theirs is dropped by them.
 
+LISTENING TO MORE ROOMS
+
+The author's wish of 2 December 2026, for the wifitalkie: to hear three
+channels at once, F1, F2 and F3, besides calls to itself. A packet of
+kind 0 has no sound, so the radio puts there the frequencies it listens
+to besides its dial, LISTEN_MOST of them at most, each in four bytes, the
+more significant first, in Hz, and noughts after; all noughts, as the
+sBitx's daemon and the radios of before send, is none. Being in the packet
+that is sent every quarter of a minute, the list is had again after the
+service restarts, with nothing kept for it, and it is signed as the rest
+is. The author chose it over a line on the connection on 2 December 2026.
+
+The radio is in each of those channels as it is in its dial's: it hears
+whoever speaks there, is counted in their VOIP ROOM, and is sent their
+text. It speaks only on its dial's. The frequency in a packet it is sent
+is the speaker's, so it knows which room it came from; two rooms speaking
+at once both come, and it chooses. A call in a packet of kind 0 changes
+nothing of it.
+
 A radio sends kind 0 every quarter of a minute and when its dial moves:
 that keeps it in its channel, keeps its home router's way in open, and
 says where it is tuned. One not heard from for GONE_AFTER_S is let go.
@@ -150,6 +169,8 @@ CALL_LETTERS = 6
 CALL_RADIX = 37
 CALL_BASE = (1 << 32) - CALL_RADIX ** CALL_LETTERS
 CALL_ALPHABET = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# the most rooms a radio listens to besides its dial's
+LISTEN_MOST = 3
 
 
 def channel_of(hz):
@@ -209,6 +230,10 @@ class Stream:
         self.heard_at = None
         self.last = None
         self.channel = None
+        # the channels it listens to besides its dial's, from its packets of kind 0
+        self.listening = frozenset()
+        # the channels it is in: its dial's and those, while it is heard from
+        self.rooms = frozenset()
         self.sent = 0
         self.tokens = BURST
         self.tokens_at = None
@@ -264,36 +289,64 @@ class Voip:
         if stream is not None:
             self.leave(stream, None)
 
+    @staticmethod
+    def listened(sound):
+        """the channels a packet of kind 0 says its radio listens to"""
+        heard = struct.unpack(">%dI" % LISTEN_MOST, sound[:4 * LISTEN_MOST])
+        return frozenset(channel_of(hz) for hz in heard if 0 < hz < CALL_BASE)
+
     # channels
 
     def join(self, stream, channel, now):
         if stream.channel == channel:
             return True
-        members = self.channels.get(channel, set())
-        if len(members) >= CHANNEL_MOST:
+        if channel not in stream.rooms and len(self.channels.get(channel, ())) >= CHANNEL_MOST:
             self.leave(stream, now)
             self.busy(stream, "channel full", now)
             return False
-        self.leave(stream, now)
+        self.end_floor(stream, now)
         stream.channel = channel
-        self.channels.setdefault(channel, set()).add(stream)
-        self.count(channel)
+        self.place(stream, now)
         return True
 
     def leave(self, stream, now):
-        channel = stream.channel
-        if channel is None:
+        if stream.channel is None:
             return
-        floor = self.floors.get(channel)
-        if floor is not None and floor.stream is stream:
-            self.end_over(channel, stream.last_speech if now is None else now)
+        self.end_floor(stream, now)
         stream.channel = None
-        members = self.channels.get(channel, set())
-        members.discard(stream)
-        if members:
+        self.place(stream, now)
+
+    def end_floor(self, stream, now):
+        """the over a radio holds in its dial's channel ended, as it leaves it"""
+        floor = self.floors.get(stream.channel)
+        if floor is not None and floor.stream is stream:
+            self.end_over(stream.channel, stream.last_speech if now is None else now)
+
+    def place(self, stream, now):
+        """the radio put in the channels it should be in, its dial's and
+        those it listens to, while it is in one; each channel it comes into
+        or goes from is told its count"""
+        wanted = set()
+        if stream.channel is not None:
+            wanted = {stream.channel}
+            for channel in sorted(stream.listening - {stream.channel}):
+                if channel in stream.rooms or len(self.channels.get(channel, ())) < CHANNEL_MOST:
+                    wanted.add(channel)
+                else:
+                    self.busy(stream, "channel full", now)
+        wanted = frozenset(wanted)
+        gone, come = stream.rooms - wanted, wanted - stream.rooms
+        stream.rooms = wanted
+        for channel in gone:
+            members = self.channels.get(channel, set())
+            members.discard(stream)
+            if members:
+                self.count(channel)
+            else:
+                self.channels.pop(channel, None)
+        for channel in come:
+            self.channels.setdefault(channel, set()).add(stream)
             self.count(channel)
-        else:
-            self.channels.pop(channel, None)
 
     def count(self, channel):
         members = self.channels.get(channel, ())
@@ -331,6 +384,11 @@ class Voip:
             return
         if not self.join(stream, channel_of(hz), now):
             return
+        if kind == KIND_TUNED:
+            listening = self.listened(data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES])
+            if listening != stream.listening:
+                stream.listening = listening
+                self.place(stream, now)
         if kind == KIND_SPEECH:
             self.usage["in"] += 1
             self.speech(stream, hz, data[STREAM_ID_BYTES + HEAD_BYTES:-TAG_BYTES], now)
