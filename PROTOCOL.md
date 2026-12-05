@@ -278,7 +278,7 @@ what it would.
 The service speaks first, with a challenge: 32 hex digits it has never used
 before.
 
-    CHALLENGE 5f1c0a...                             the service
+    CHALLENGE 5f1c0a... 2                           the service
     AUTH radio VU2ESE <nonce> <proof>               a radio's daemon, or
     AUTH client vu2ese-home <nonce> <proof>         a client
     WELCOME vu2ese-home <proof>                     the service
@@ -298,11 +298,36 @@ name it was given on the website. The service tries the cookie of each of that
 callsign's radios, five at most, and the one that made the proof is the radio;
 `WELCOME` says its name.
 
+The `2` after the challenge is the protocol's number, below; it is not part
+of what is signed.
+
+A wBitx with no account yet signs in as a guest, `AUTH guest`, by a key it
+makes of its cookie; "A wBitx as a guest", below, says how.
+
 A wrong proof, and the connection is closed with `ERROR AUTH` and a reason. A
 radio that has not been added at the website is refused in just this way, and
 goes on showing its cookie and asking, every quarter of a minute, until it is
 added. An address that sends a hundred wrong proofs in a quarter of an hour is
 turned away for the rest of it.
+
+## The protocol's number
+
+The author's of 5 December 2026: each end says the number of the protocol
+it speaks, and each uses the lower of the two. 1 is all that came before
+that day, and is what an end that says no number speaks. 2 adds the wBitx's
+guest, `visible`, `PRESENT`, `WATCH` and `ONLINE`, and a line the service
+does not know answered and not closed, all below.
+
+The service says its number after the challenge, `CHALLENGE <32 hex> 2`. A
+radio says its own, and its firmware's, among the words of `ALLOWS`:
+
+    ALLOWS voip text gsm visible proto=2 fw=1796236975
+
+The service notes the firmware once a connection. To a radio of 1 it says
+nothing unasked that 2 brings: `PRESENT` and `ONLINE` are pushed to radios
+of 2 alone, though a radio of 1 that sends `WATCH` is answered. A window
+of before that signs all after `CHALLENGE`, the number with it, is let in,
+and answered in the same words.
 
 ## Where it is asked for
 
@@ -619,8 +644,9 @@ every other radio in the channel, in place of its receiver, in any mode, while
 it receives; a program decoding the radio's sound, WSJT-X or fldigi, then
 has the speech in place of the band until it stops. The owner speaks by putting the radio in the mode `VOIP`
 and pressing the PTT, which in that mode sets `VOIP_TX` and not `TX`: the mode
-has no transmitter, and the radio program refuses `TX ON` in it. The first to
-speak holds the channel, for a minute at most. `VOIP` is kept from one start
+has no transmitter, and the radio program refuses `TX ON` in it. One who
+begins to speak while another speaks breaks in and takes the channel; there
+is no other gate, no wait after an over and no limit to one. `VOIP` is kept from one start
 to the next. `accounts/voip.py` says what the service does and why;
 `modems/modem_voip.c` and `rtp_voip.c` what the radio does.
 
@@ -633,9 +659,8 @@ The service answers with a stream:
     VOIP ROOM 7074 3                        the radio's channel, in kHz, and
                                             how many radios are in it
     VOIP BUSY VU3XYZ                        the owner's speech was not passed:
-                                            VU3XYZ holds the channel, or why,
-                                            one minute, wait, channel full,
-                                            service full
+                                            VU3XYZ broke in, or why, channel
+                                            full, service full
 
 How many are in a channel is all that is said of them: the author's rule,
 "that's the nature of ham radio: you have no idea who is listening". The
@@ -665,15 +690,105 @@ keeps the way back through the owner's router open. It leaves the callsign
 empty; the service writes in the speaker's, from the account the radio
 belongs to, and never takes the radio's word for it.
 
+**More rooms to listen to.** A packet of kind 0 has no sound, so a radio
+may put there the frequencies it listens to besides its dial, three at
+most, each in four bytes, the more significant first, in Hz, and noughts
+after; all noughts, as the daemon sends, is none. The radio is then in
+each of those channels as in its dial's: it hears whoever speaks there,
+is counted in their `VOIP ROOM`, and is sent their text, but speaks only
+on its dial's. A packet it is sent says the speaker's frequency, so it
+knows which room it came from; two rooms speaking at once both come. Being
+in the packet sent every fifteen seconds, the list is had again after the
+service restarts. The author's design of 2 December 2026, for the
+wifitalkie's F1, F2 and F3.
+
+**GSM, for mobile data.** The author's design of 2 December 2026. A radio
+that says `gsm` among what it allows, `ALLOWS voip text gsm`, may send its
+speech as GSM 06.10, codec 1, ten frames of 33 bytes, 200 ms, to a packet:
+
+    8 bytes     the stream's id
+    1 byte      kind: 3 speech
+    1 byte      codec: 1, GSM 06.10, ten frames of 20 ms
+    10 bytes    callsign, with noughts after it
+    4 bytes     the frequency, as above
+    4 bytes     the packet's number, as above
+    330 bytes   ten frames, each the 33 bytes of GSM 06.10's own packing
+    8 bytes     the tag, as above
+
+366 bytes in all, five a second, about 15 kbit/s, where µ-law is 78: a
+radio on mobile data can keep up. It costs 200 ms more in the talkie and
+a little more queue in the listener. The service sends a GSM packet as it
+came to each radio in the room that allows `gsm`, and to each that does
+not, the sBitx's daemon and the radios of before, decodes it and sends
+the ten frames as ten packets of µ-law; a µ-law speaker is sent as µ-law
+to all, a radio that allows `gsm` playing both. The throttle and the
+counts are in frames of 20 ms, so a GSM packet is ten of them; a receipt
+counts frames heard, as it counted packets, fifty a second. The service
+decodes with libgsm (`accounts/gsm.py`). The sBitx's daemon may carry GSM
+itself in a later release, encoding and decoding at its link to the
+service while the radio program goes on with mu-law; it then says `gsm`
+and is sent GSM, and the service's decoding is left for the radios of
+before.
+
+**Private speech, planned and not yet built.** The top bit of the codec
+byte, `0x80`, says the sound is encrypted: codec `0x81` is private GSM. It
+is inside the tag, so the service cannot change it unseen. Its packet is
+382 bytes, the sound field 346:
+
+    8 bytes     the speaker's own nonce: four random at the over's start,
+                four counted up, as the service numbers packets afresh
+    330 bytes   the ten frames, encrypted, AES-128 in counter mode
+    8 bytes     the seal: HMAC-SHA256, its first eight bytes, of the codec,
+                the frequency, the nonce and the frames encrypted
+
+The keys come from a passphrase that each talkie keeps against a callsign
+or a frequency, never sent and never known to the service. A call is
+sealed with the passphrase kept against the callsign called, and opened
+with the one kept against the speaker's; a room's with the one kept
+against its frequency. So two groups or more may speak privately in one
+room, each hearing only its own: a packet whose seal is wrong for the
+passphrase held, or for which none is held, is dropped unheard. The
+service passes a private packet on unopened, and only to radios that say
+`private` among what they allow, the wifitalkies; it never decodes one, so
+an sBitx, whose speech may go on the air where encryption is not allowed,
+and the website, are never sent one, even an sBitx that takes GSM.
+How each key is made from the passphrase is to be settled when it is built.
+
+**A call by callsign.** A frequency from 2^32 less 37^6 (1.729 GHz) up is not
+a frequency but a callsign of up to six letters and figures, read as a number
+in base 37: a blank 0, the figures 1 to 10, the letters 11 to 36. Speech so
+addressed goes to the radios of the account with that callsign alone,
+wherever they are tuned; one to an account with no radio online is told
+`VOIP BUSY <callsign> OFF`. `accounts/voip.py` has the reckoning; the
+wifitalkie sends a contact's speech so.
+
+**A receipt**, 44 bytes, so that a speaker knows it is heard. A wifitalkie
+listening sends one to the speaker's callsign, as a call, every two seconds
+of an over and as it ends; the service sends it on to that account's radios
+alone, the listener's callsign written in:
+
+    8 bytes     the stream's id
+    1 byte      kind: 5, a receipt
+    1 byte      codec: 0
+    10 bytes    callsign, with noughts after it
+    4 bytes     the speaker's callsign as a frequency, as above
+    4 bytes     the packet's number, in turn with the radio's others
+    2 bytes     speech packets heard in the window
+    2 bytes     the window, in milliseconds
+    4 bytes     noughts, kept for later
+    8 bytes     the tag, as above
+
+A radio that does not know of it never has one: the service sends receipts
+only to a callsign's radios, and the daemon drops a packet of any length but
+196.
+
 **What keeps the repeater from being used against anyone.** The author asked
 that it throttle and be sure of who is speaking, since a repeater sends many
 packets for each it is sent. Nothing is ever sent back to where a packet came
 from: a packet whose tag is wrong is answered by nothing, and speech goes
 only to radios on line, at the address their own tagged packets come from.
 A radio may send 50 packets a second, with a little more allowed for the
-internet's unevenness; a channel holds 50 radios; the radio that has just
-spoken waits three seconds before it may again, so that another may answer;
-and all channels together are sent no more than the service's ceiling,
+internet's unevenness; a channel holds 50 radios; and all channels together are sent no more than the service's ceiling,
 `voip_packets_a_second` in its settings, 2500, enough for one full channel
 (49 listeners at 50 packets a second). Every over is noted, with
 its callsign, channel and length.
@@ -683,6 +798,30 @@ daemon as RTP, the same as the radio's sound, to port 5007 on `127.0.0.1`.
 Another's comes back to the radio program's port 5006 under the label of kind
 3, with the speaker's callsign, which the radio shows in `VOIP_SPEAKER` while
 they speak.
+
+## Text, a word at a time
+
+The author's design of 14 November 2026, for the wifitalkie: text keyed in
+Morse, or typed, goes a word at a time, live, to a callsign or a room, and
+is heard at the far end as Morse. A radio that takes it says `text` among
+what it allows, `ALLOWS voip text`, and is told the service's time, in
+seconds since 1970, so that it needs no clock of its own:
+
+    TIME 1763112000
+
+It sends each word on the connection it keeps, and the service passes it to
+each radio that takes text and is that callsign, or is in that room, but
+the sender, and tells the sender how many had it:
+
+    TEXT VU2XZ 12 HELLO               radio: to a callsign, at 12 WPM
+    TEXT 7074 12 HELLO                radio: to the 7074 kHz room
+    TEXT VU2ESE VU2XZ 12 HELLO        service: a word, from whom, to what
+    TEXT SENT 1                       service: how many had it, 0 none
+    ERROR TEXT too fast               service: more than 5 words a second,
+                                      past a burst of 20
+
+A word is 1 to 40 printable characters without a space; the speed is 5 to
+60. Nothing is kept: one who is not on line misses it, as on the air.
 
 ## A new cookie
 
@@ -695,6 +834,129 @@ the website, "new cookie" takes it; the radio keeps its name and its client
 password. The service lets go, within twenty seconds, of a radio on line
 whose cookie has been changed on the website, or which has been removed
 there, or whose owner's account has been suspended.
+
+## A wBitx as a guest
+
+The author's design of 5 December 2026. A new wBitx joins WiFi and is on the
+air at once, on the calling frequency, 27185 kHz, with no account and no
+callsign. It signs in as a guest, by two names it makes of its cookie, the
+twelve small letters stretched for nothing else:
+
+    G, the guest key   HMAC-SHA256(key = the cookie, "zbitx-guest-1"),
+                       as 64 hex digits in small letters
+    D, the device id   the first 8 hex digits of SHA256 of G, written as
+                       its 64 hex digits
+
+The handshake is the radio's, with `guest`, the device id and the callsign
+its owner set on it, or `-` for none:
+
+    CHALLENGE 5f1c0a...                                     the service
+    AUTH guest 7f3a09c2 VU2ESE <nonce> <proof>              the talkie
+    KEY?                                                    the service, only to
+                                                            a device it has never seen
+    KEY <G>                                                 the talkie, then
+    WELCOME VU2ESE? <proof>                                 the service
+    radio                                                   the talkie
+    OK                                                      the service
+
+The proofs are HMAC-SHA256, keyed with G as its 64 hex digits, of
+`zbitx-auth-1 guest <D> <challenge> <nonce>` and `zbitx-auth-1 server <D>
+<challenge> <nonce>`. The first time, the service checks that the key it is
+sent is the device's, that D is its hash, and keeps it: trust on first use,
+a guest having nothing of anyone's to lose. A wrong proof, a key that is not
+the device's, or a device customer service has barred, is `ERROR AUTH` and
+a reason, a wrong try as a radio's is. At most ten guests are on line from
+one address.
+
+**Its name.** A callsign here is 4 to 6 letters and figures with at least
+one letter, any word and not only a ham's, and no longer than a call by
+callsign carries. The guest has the one it claims unless an account has it,
+or another wBitx claimed it and was seen with it in the last thirty days,
+and is welcomed by it with a `?` after it, `VU2ESE?`, until it is
+registered. With none, or one refused, it is `ANON-` and the first four of
+its device id in capitals, `ANON-7F3A`.
+
+**On the line** a guest is a radio like any other: `PING`, `ALLOWS`, `VOIP
+STREAM`, `TEXT`, receipts, with its stream's keys made with G in place of the
+stretched cookie. In speech packets, receipts, `VOIP BUSY` and `TEXT`, it is
+named by its name, `VU2ESE?` or `ANON-7F3A`; it is reached by a call or text
+to the callsign it claims, `VU2ESE`, as an account's radios are, and an ANON
+cannot be called. Nothing of it is streamed or kept: `streaming` is taken out
+of what it allows, its `GRID` is held in memory for the globe and not
+written down, its settings are not copied, and no client joins it.
+
+**Registered.** Its owner registers it at `https://wbitx.net/manage/` with
+the code its screen shows, which is its cookie, an email address, and a
+callsign, or the one it claims as a guest. A link is mailed; followed, a
+password is chosen, and the account is made with the talkie as its radio.
+The service then says on the guest's line, within twenty seconds, or as
+soon as it is on line again,
+
+    REGISTERED VU2ESE                                       the service
+
+and closes it. The talkie keeps the callsign, stretches its cookie with it,
+and signs in with `AUTH radio` from then on. One that signs in so and is
+refused, removed or given a new cookie elsewhere, goes back to `AUTH guest`.
+A guest whose callsign has since become another's account is let go, and
+comes back as ANON.
+
+## Seen, and who is there
+
+The author's design of 5 December 2026, for the wBitx. A radio, or a
+guest, is **visible** unless it says otherwise. A radio of protocol 2
+says it in each `ALLOWS`: `visible` among its words, `ALLOWS voip text gsm
+visible proto=2`, or not, when its owner turned it off. The sBitx, the
+zBitx and the wBitxs of before, of protocol 1, never say, and are visible.
+Being visible is what the lines below tell of. The globe at
+`https://wbitx.net/globe/` is of wBitxs alone: guests, and visible radios
+of protocol 2.
+
+**Who is in a room.** The author's change of the same day: it is told, not
+asked. To a radio of protocol 2, below, the service sends, unasked, a line
+for each room it is in, its dial's and those it listens to (F1, F2, F3):
+the visible radios there, by the names they are shown by, sorted, thirty at
+most, and after them how many more are there that are not named. It is
+sent when the radio comes into the room, and again whenever who is there
+changes: one comes or goes, turns visible or not, or a guest's name
+changes. Within a second of the last for that room it waits out the second
+and sends the room as it is then. Once the radio leaves a room nothing
+more is sent of it.
+
+    PRESENT 27185 ANON-7F3A VU2ESE VU2ESE? +2       service
+    PRESENT 7074 ANON-7F3A                          service: itself alone
+    PRESENT 7074 +1                                 service: one, not visible
+
+A radio may still send `PRESENT <kHz>`; it is sent that room's line as a
+change would be, and nothing depends on it. One not of a room, 1 to
+999999, is answered `ERROR PRESENT expected: PRESENT <kHz>`.
+
+**Who is on line.** A radio names the callsigns it wants to know of,
+twenty at most, letters and figures, a `?` after one being let by; they
+take the place of those it named before, and `WATCH` alone names none.
+Each is answered at once, and again whenever it changes, for as long as
+the connection lasts:
+
+    WATCH VU2ESE VU3XYZ                             radio
+    ONLINE VU2ESE 1                                 service
+    ONLINE VU3XYZ 0                                 service
+
+A callsign is on line, 1, while a radio of that account, or a guest that
+claims it, is on line and visible; it goes to 0 when the last of them
+goes, or stops being visible.
+
+**The globe.** wbitx.net/globe/ shows how many wBitxs are visible now,
+and the towns they are in, each with how many: a talkie is placed by the
+grid it says, `GRID`, which a guest may send too and which is then kept
+in the service's memory alone, at its square's middle; or else by the town
+DB-IP gives for its address. The address is not kept, nor shown; no
+callsign is shown.
+
+**A line the service does not know**, from a radio or a guest on the
+connection it keeps, is answered with its first word and let pass, so that
+a talkie may say what a service of before has not yet learnt without
+being cut off; one answer a second at most:
+
+    ERROR UNKNOWN FROB                              service
 
 ## Not done yet
 

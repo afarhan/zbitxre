@@ -59,6 +59,30 @@ within twenty seconds. That is what to do when a radio, or a copy of its
 card, has gone where it should not. A radio sold is removed by the one who
 sold it and added by the one who bought it, after a new cookie.
 
+A WBITX, A GUEST FIRST
+
+The author's design of 5 December 2026: a new wBitx joins WiFi and is on
+the air at once, with no account, as a guest of remote.py; its owner may
+give it a callsign on the talkie, which others see with a "?" after it,
+VU2ESE?, until it is registered. The talkie's cookie gives it two names of
+its own, made the same way on the talkie: the guest key, guest_key(), which
+it proves itself with, and from that the device id, device_of(), eight hex
+digits that say which talkie it is without giving its key away. A guest is
+kept in the guests table by its device id, with its key, taken the first
+time it signs in, the callsign it claims and when it was last seen.
+
+It is registered at https://wbitx.net/manage/, which this program serves
+too, for the Host wbitx.net: the talkie's code, the cookie as its screen
+shows it, an email address, and a callsign, the guest's own claim if none
+is typed. A link is mailed; followed, a password is chosen, the account is
+made and the talkie added as its radio, which remote.py finds by the
+device id kept with every radio, radios.device, and tells the guest. A
+wBitx's callsign may be any word of 4 to 6 letters and figures with a
+letter in it, wbitx_callsign(), as the author asked: not only a ham's,
+and no longer than a call by callsign can carry. my.sbitx.net's own
+/register still asks for a callsign with a figure in it. /wbitx, where a
+wBitx was set up before, sends the browser to wbitx.net.
+
 A program on another computer, the window started as a remote one, signs
 in to one of the owner's radios with the owner's own callsign and
 password, as the website is signed in to. Each radio had a client password
@@ -85,7 +109,11 @@ WHAT IS KEPT, AND HOW
                its client password was); and
                from remote.py, whether it is on line now and the grid
                locator set on it, which the radio's daemon tells the service
-               along with the callsign, as the author asked
+               along with the callsign, as the author asked; and its device
+               id, which a wBitx is known by while it is a guest
+    guests     each wBitx that has come on line as a guest: its device id,
+               its guest key, the callsign it claims, when it was last
+               seen, and whether customer service has barred it
     snapshots  the newest copy of each radio's settings and logbook, which
                remote.py takes when the radio comes on line
     attempts   what has been tried lately, to slow down guessing
@@ -251,6 +279,8 @@ Customer service works on the droplet, with this same program:
     rename OLD NEW            a changed callsign, or one given to its owner
     delete CALLSIGN           the account, its radios and its sessions
     note CALLSIGN TEXT        a line kept with the account
+    bar DEVICE                a wBitx's guest, by its device id, 7f3a09c2;
+                              unbar DEVICE lets it in again
 
 There is no admin page on the web for any of that: what is not there
 cannot be broken into. /stats, above, only reads.
@@ -325,6 +355,22 @@ NOT_TICKED = "Tick the three boxes once the radio is set that way."
 # a key that another radio here has already: the two cannot both be
 # trusted, and a key seen twice is a copied card or a radio sold and not
 # removed. The owner makes the radio a new one
+# a wBitx added to an account is named VU2ESE first, then VU2ESE-1,
+# VU2ESE-2, to be renamed later (the author's of 2026-11-25). A talkie of
+# the firmware of then asks /talkie/whoami with its code to learn its
+# callsign
+WBITX_CODE_WRONG = ("That is not the code. It is the twelve letters on the wBitx's "
+                    "screen, like abcd-jklm-wxyz.")
+WBITX_CODE_IN_USE = ("That code is in use already. On the wBitx, open Settings, "
+                     "Device key, and make a new one.")
+# a wBitx as a guest, the author's of 2026-12-05: the words its guest key is
+# made of, how many hex digits of the key's hash are its device id, and how
+# long a callsign it claimed stays its own after it was last seen
+GUEST_WORDS = "zbitx-guest-1"
+DEVICE_DIGITS = 8
+CLAIM_KEPT_S = 30 * 24 * 3600
+# a word not to be claimed, being how a guest with no callsign is named
+NOT_CLAIMED = ("ANON",)
 KEY_IN_USE = ("That radio key is already in use on my.sbitx.net. On the radio, tap "
               "RADIO_KEY, choose NEW KEY, and type the new twelve letters here.")
 
@@ -338,6 +384,9 @@ RADIO_KIND_FORM = re.compile(r"^[a-z0-9]{1,12}$")
 INSTALL_FETCHERS = re.compile(r"^(curl|Wget)/")
 
 CALLSIGN_FORM = re.compile(r"^[A-Z0-9]{3,10}$")
+# a wBitx's: no longer than a call by callsign carries, voip.CALL_LETTERS
+WBITX_CALLSIGN_FORM = re.compile(r"^[A-Z0-9]{4,6}$")
+DEVICE_FORM = re.compile(r"^[0-9a-f]{%d}$" % DEVICE_DIGITS)
 GRID_FORM = re.compile(r"^[A-R]{2}[0-9]{2}([A-X]{2})?$")
 SUFFIX_FORM = re.compile(r"^[a-z0-9]{1,10}$")
 EMAIL_FORM = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
@@ -391,6 +440,21 @@ create index if not exists attempts_bucket on attempts(bucket, at);
 create table if not exists spent (
     challenge text primary key,
     expires integer not null
+);
+create table if not exists guests (
+    id integer primary key,
+    device text not null unique,
+    key text not null,
+    callsign text not null default '',
+    seen integer,
+    banned integer not null default 0
+);
+create index if not exists guests_callsign on guests(callsign);
+create table if not exists globe (
+    radio integer primary key,
+    lat real,
+    lon real,
+    place text not null default ''
 );
 create table if not exists tally (
     day text not null,
@@ -1274,6 +1338,265 @@ div.oneline { display: flex; align-items: center; gap: 0.8em; font-size: 1.1em;
 """
 
 
+# wbitx.net/globe/'s script: map.js's globe, the same projection, turning
+# and nearing, and the same coastlines, with towns on it in place of
+# radios: a dot for each town that has wBitxs visible in it, larger for
+# more, and the town and how many said when it is touched or pointed at.
+# Nothing here is anyone's callsign, and there is nothing to listen to
+GLOBE_SCRIPT = """
+"use strict";
+(function () {
+  var canvas = document.getElementById("globe");
+  var pen = canvas.getContext("2d");
+  var total = document.getElementById("total");
+  var said = document.getElementById("said");
+  var land = [], places = [], chosen = null;
+  var lon0 = 20, lat0 = 20, zoom = 1, isPlaced = false;
+  var wide = 0, high = 0, radius = 0;
+  var RAD = Math.PI / 180;
+
+  function place(lon, lat) {
+    var dl = (lon - lon0) * RAD, p = lat * RAD, p0 = lat0 * RAD;
+    var x = Math.cos(p) * Math.sin(dl);
+    var y = Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(dl);
+    var front = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(dl);
+    if (front < 0) {
+      var far = Math.sqrt(x * x + y * y) || 1;
+      x /= far; y /= far;
+    }
+    return { x: wide / 2 + radius * x, y: high / 2 - radius * y, seen: front >= 0 };
+  }
+
+  function line(points) {
+    var seen = false, i, at;
+    for (i = 0; i < points.length; i++) {
+      points[i] = place(points[i][0], points[i][1]);
+      seen = seen || points[i].seen;
+    }
+    if (!seen) { return; }
+    for (i = 0; i < points.length; i++) {
+      at = points[i];
+      if (i === 0) { pen.moveTo(at.x, at.y); } else { pen.lineTo(at.x, at.y); }
+    }
+  }
+
+  function lineSeen(points) {
+    var down = false, i, at;
+    for (i = 0; i < points.length; i++) {
+      at = place(points[i][0], points[i][1]);
+      if (!at.seen) { down = false; continue; }
+      if (down) { pen.lineTo(at.x, at.y); } else { pen.moveTo(at.x, at.y); }
+      down = true;
+    }
+  }
+
+  function size(count) { return 4 + Math.min(10, 2 * Math.sqrt(count)); }
+
+  function draw() {
+    var scale = window.devicePixelRatio || 1, i, j, ring, at;
+    wide = canvas.clientWidth; high = canvas.clientHeight;
+    if (canvas.width !== wide * scale || canvas.height !== high * scale) {
+      canvas.width = wide * scale; canvas.height = high * scale;
+    }
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    radius = Math.min(wide, high) * 0.45 * zoom;
+    pen.clearRect(0, 0, wide, high);
+    var sea = pen.createRadialGradient(wide / 2 - radius * 0.3, high / 2 - radius * 0.3,
+      radius * 0.1, wide / 2, high / 2, radius);
+    sea.addColorStop(0, "#16354f"); sea.addColorStop(1, "#0a1a2a");
+    pen.beginPath(); pen.arc(wide / 2, high / 2, radius, 0, 2 * Math.PI);
+    pen.fillStyle = sea; pen.fill();
+    pen.save();
+    pen.beginPath(); pen.arc(wide / 2, high / 2, radius, 0, 2 * Math.PI); pen.clip();
+    pen.beginPath();
+    for (i = 0; i < land.length; i++) {
+      ring = [];
+      for (j = 0; j < land[i].length; j++) { ring.push(land[i][j]); }
+      line(ring);
+      pen.closePath();
+    }
+    pen.fillStyle = "#2c5a3a"; pen.fill();
+    pen.strokeStyle = "#3f7a50"; pen.lineWidth = 0.6; pen.stroke();
+    pen.strokeStyle = "rgba(255,255,255,0.07)"; pen.lineWidth = 0.5;
+    for (i = -150; i <= 180; i += 30) {
+      ring = []; for (j = -90; j <= 90; j += 5) { ring.push([i, j]); }
+      pen.beginPath(); lineSeen(ring); pen.stroke();
+    }
+    for (i = -60; i <= 60; i += 30) {
+      ring = []; for (j = -180; j <= 180; j += 5) { ring.push([j, i]); }
+      pen.beginPath(); lineSeen(ring); pen.stroke();
+    }
+    pen.restore();
+    for (i = 0; i < places.length; i++) {
+      at = places[i].at = place(places[i].lon, places[i].lat);
+      if (!at.seen) { continue; }
+      var isChosen = chosen && chosen.place === places[i].place;
+      pen.beginPath(); pen.arc(at.x, at.y, size(places[i].count) + 4, 0, 2 * Math.PI);
+      pen.fillStyle = isChosen ? "rgba(255,210,60,0.3)" : "rgba(92,192,212,0.3)"; pen.fill();
+      pen.beginPath(); pen.arc(at.x, at.y, size(places[i].count), 0, 2 * Math.PI);
+      pen.fillStyle = isChosen ? "#ffd23c" : "#5cc0d4"; pen.fill();
+    }
+  }
+
+  function placeAt(e) {
+    var box = canvas.getBoundingClientRect(), best = null, near = 20, i, d;
+    for (i = 0; i < places.length; i++) {
+      if (!places[i].at || !places[i].at.seen) { continue; }
+      d = Math.hypot(places[i].at.x - (e.clientX - box.left),
+        places[i].at.y - (e.clientY - box.top)) - size(places[i].count);
+      if (d < near) { near = d; best = places[i]; }
+    }
+    return best;
+  }
+
+  function tell(found) {
+    chosen = found;
+    said.textContent = found ? found.place + ": " + found.count
+      + (found.count === 1 ? " wBitx" : " wBitxs") : "Touch a dot to see the town.";
+    draw();
+  }
+
+  var fingers = {}, held = null, moved = 0, spread = 0;
+  function fingersApart() {
+    var ids = Object.keys(fingers);
+    if (ids.length < 2) { return 0; }
+    return Math.hypot(fingers[ids[0]].x - fingers[ids[1]].x,
+      fingers[ids[0]].y - fingers[ids[1]].y);
+  }
+  function setZoom(to) { zoom = Math.max(0.5, Math.min(8, to)); draw(); }
+  canvas.addEventListener("pointermove", function (e) {
+    if (e.pointerType === "mouse" && e.buttons === 0) {
+      var found = placeAt(e);
+      canvas.style.cursor = found ? "pointer" : "grab";
+      if (found !== chosen && found) { tell(found); }
+      return;
+    }
+    if (!fingers[e.pointerId]) { return; }
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var apart = fingersApart();
+    if (apart) {
+      if (spread > 10) { setZoom(zoom * apart / spread); }
+      spread = apart;
+      return;
+    }
+    if (!held) { return; }
+    var dx = e.clientX - held.x, dy = e.clientY - held.y;
+    moved += Math.abs(dx) + Math.abs(dy);
+    lon0 -= dx * 90 / radius; lat0 += dy * 90 / radius;
+    if (lon0 > 180) { lon0 -= 360; }
+    if (lon0 < -180) { lon0 += 360; }
+    lat0 = Math.max(-85, Math.min(85, lat0));
+    held = { x: e.clientX, y: e.clientY };
+    draw();
+  });
+  canvas.addEventListener("pointerdown", function (e) {
+    if (Object.keys(fingers).length === 0) { moved = 0; }
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    held = { x: e.clientX, y: e.clientY };
+    spread = fingersApart();
+    if (spread) { moved = 100; }
+    canvas.setPointerCapture(e.pointerId);
+  });
+  function lifted(e) {
+    var ids;
+    delete fingers[e.pointerId];
+    ids = Object.keys(fingers);
+    spread = 0;
+    held = ids.length === 1 ? { x: fingers[ids[0]].x, y: fingers[ids[0]].y } : null;
+    return ids.length === 0;
+  }
+  canvas.addEventListener("pointercancel", lifted);
+  canvas.addEventListener("lostpointercapture", lifted);
+  canvas.addEventListener("pointerup", function (e) {
+    if (!lifted(e) || moved > 6) { return; }
+    tell(placeAt(e));
+  });
+  canvas.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
+  window.addEventListener("resize", draw);
+
+  function get(path, then) {
+    var request = new XMLHttpRequest();
+    request.onload = function () {
+      if (request.status === 200) { then(JSON.parse(request.responseText)); }
+    };
+    request.open("GET", path);
+    request.send();
+  }
+
+  function askForPlaces() {
+    get("/globe/places.json", function (found) {
+      var i;
+      places = found.places;
+      total.textContent = found.total === 1 ? "1 wBitx visible now"
+        : found.total + " wBitxs visible now";
+      for (i = 0; chosen && i < places.length; i++) {
+        if (places[i].place === chosen.place) { chosen = places[i]; }
+      }
+      if (!isPlaced && places.length > 0) {
+        lon0 = places[0].lon; lat0 = places[0].lat; isPlaced = true;
+      }
+      tell(chosen);
+    });
+  }
+
+  get("/globe/land.json", function (rings) { land = rings; draw(); });
+  askForPlaces();
+  setInterval(askForPlaces, 30000);
+  draw();
+})();
+"""
+
+
+# wbitx.net/manage's own look, close to wbitx.net's: paper and ink, one
+# teal for links, system fonts, and dark when the device is
+WBITX_STYLE = """
+:root { --paper: #faf9f6; --panel: #f1efe9; --ink: #1a1a1a; --muted: #5b6168;
+    --rule: #d9d6ce; --link: #006a80; --good: #2a7a3a; --bad: #a22;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+    :root { --paper: #121416; --panel: #1b1e21; --ink: #e8e6e1; --muted: #9aa0a6;
+        --rule: #2c3035; --link: #5cc0d4; --good: #6c6; --bad: #f88; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--sans); }
+a { color: var(--link); text-underline-offset: 2px; }
+.wrap { max-width: 44rem; margin: 0 auto; padding: 0 16px; }
+.top { border-bottom: 1px solid var(--rule); }
+.top-row { display: flex; align-items: center; gap: 8px 20px; min-height: 60px; flex-wrap: wrap; }
+.mark { font-family: var(--mono); font-weight: 700; letter-spacing: 0.04em; color: var(--ink);
+    text-decoration: none; font-size: 15px; }
+nav { display: flex; gap: 18px; flex: 1; }
+nav a { color: var(--ink); text-decoration: none; font-size: 15px; }
+.who { font-size: 15px; color: var(--muted); }
+.who form { display: inline; }
+.who button { margin: 0 0 0 0.6em; padding: 0.2em 0.8em; font-size: 14px; }
+h1 { font-size: 1.8rem; line-height: 1.2; margin: 1.6rem 0 0.6rem; }
+h2 { font-size: 1.25rem; margin: 2rem 0 0.6rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+label { display: block; margin-top: 1em; }
+input[type=text], input[type=email], input[type=password] { width: 100%; padding: 0.5em;
+    font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+    border-radius: 4px; }
+button { margin-top: 1.2em; padding: 0.5em 1.2em; font: inherit; border-radius: 4px;
+    border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.code { font-family: var(--mono); letter-spacing: 0.1em; }
+.small, .foot { color: var(--muted); font-size: 0.9em; }
+.small { margin: 0.2em 0 0; }
+.foot { margin-top: 3em; }
+.tick { display: flex; align-items: center; gap: 0.5em; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: 0.5em 0.8em 0.5em 0; border-bottom: 1px solid var(--rule); }
+.on { color: var(--good); }
+.said, .wrong { padding: 0.6em 0.8em; background: var(--panel); }
+.said { border-left: 4px solid var(--good); }
+.wrong { border-left: 4px solid var(--bad); }
+canvas#globe { display: block; width: 100%; height: 70vh; touch-action: none; cursor: grab; }
+"""
+
+
 class Settings:
     def __init__(self, path=None):
         ini = configparser.ConfigParser()
@@ -1294,6 +1617,8 @@ class Settings:
         self.host, _, port = server.get("listen", "127.0.0.1:8100").rpartition(":")
         self.port = int(port)
         self.base_url = server.get("base_url", "http://127.0.0.1:8100").rstrip("/")
+        # the wBitx's own site, whose /manage/ nginx passes here with its Host
+        self.wbitx_url = server.get("wbitx_url", "https://wbitx.net").rstrip("/")
         self.database = server.get("database", "accounts.db")
         # ip_places.py's file, for putting listeners on the globe; none, no dots
         self.ip_places = server.get("ip_places", "")
@@ -1435,7 +1760,47 @@ def listeners_of(places):
 
 
 def radio_id(callsign, suffix):
-    return "%s-%s" % (callsign.lower(), suffix)
+    """vu2ese-home; a wBitx added first has no suffix, and is vu2ese"""
+    return "%s-%s" % (callsign.lower(), suffix) if suffix else callsign.lower()
+
+
+def shown_name(callsign, suffix):
+    """a radio as the globe and the list of stations name it, its callsign
+    and then its own name, as an owner may have more than one: VU2XZ-home
+    and VU2XZ-mqth (the author's word, 2026-10-25)"""
+    return "%s-%s" % (callsign.upper(), suffix) if suffix else callsign.upper()
+
+
+def wbitx_callsign(typed):
+    """a wBitx's callsign as it is kept, or '' if it is not one: 4 to 6
+    letters and figures with a letter among them, any word and not only a
+    ham's, the author's rule of 2026-12-05"""
+    callsign = typed.strip().upper()
+    if not WBITX_CALLSIGN_FORM.match(callsign) or not re.search(r"[A-Z]", callsign):
+        return ""
+    if callsign in NOT_CLAIMED:
+        return ""
+    return callsign
+
+
+def guest_key(cookie):
+    """a wBitx's guest key, which it proves itself with as a guest: of its
+    cookie, twelve small letters, as the talkie makes it"""
+    return hmac.new(cookie.encode(), GUEST_WORDS.encode(), hashlib.sha256).hexdigest()
+
+
+def device_of(key):
+    """a wBitx's device id, of its guest key as its 64 hex digits: which
+    talkie it is, said without saying its key"""
+    return hashlib.sha256(key.encode()).hexdigest()[:DEVICE_DIGITS]
+
+
+def guest_name(device, claim):
+    """how others see a guest: its callsign with a "?", VU2ESE?, or with
+    none, ANON and the first of its device id, ANON-7F3A"""
+    if claim:
+        return claim + "?"
+    return "ANON-" + device[:4].upper()
 
 
 def shown_name(callsign, suffix):
@@ -1499,6 +1864,15 @@ class Store:
                            "default ''")
                 db.execute("alter table tokens add column radio_cookie text not null "
                            "default ''")
+            # a radio's device id, of its cookie, by which remote.py knows a
+            # wBitx that was a guest is now an account's radio
+            columns = [row["name"] for row in db.execute("pragma table_info(radios)")]
+            if "device" not in columns:
+                db.execute("alter table radios add column device text not null default ''")
+            db.execute("create index if not exists radios_device on radios(device)")
+            for row in db.execute("select id, cookie from radios where device = ''").fetchall():
+                db.execute("update radios set device = ? where id = ?",
+                           (device_of(guest_key(row["cookie"])), row["id"]))
 
     @contextlib.contextmanager
     def open(self):
@@ -1596,9 +1970,12 @@ class Service:
 
     # links mailed out
 
-    def mail_link(self, db, account, purpose, suffix="", cookie=""):
+    def mail_link(self, db, account, purpose, suffix="", cookie="", site=None):
         """with a radio's name and cookie, from the registration form, which
-        are added as a radio when the link is followed"""
+        are added as a radio when the link is followed. The link is to
+        site's /password, my.sbitx.net's unless a wBitx's registration
+        says wbitx.net/manage"""
+        site = site or self.settings.base_url
         secret = secrets.token_urlsafe(32)
         life = VERIFY_LINK_S if purpose == "verify" else RESET_LINK_S
         db.execute("delete from tokens where account = ? and purpose = ?",
@@ -1606,20 +1983,21 @@ class Service:
         db.execute("insert into tokens (hash, account, purpose, expires, radio_suffix, "
                    "radio_cookie) values (?, ?, ?, ?, ?, ?)",
                    (digest(secret), account["id"], purpose, now() + life, suffix, cookie))
-        link = "%s/password?t=%s" % (self.settings.base_url, secret)
+        link = "%s/password?t=%s" % (site, secret)
+        where = urllib.parse.urlsplit(site).netloc
         if purpose == "verify":
             subject = "Confirm your address for %s" % account["callsign"]
             text = ("Someone, we hope you, registered the callsign %s at %s with this "
                     "address.\n\nTo confirm the address and choose a password, open:\n\n"
                     "%s\n\nThe link works once, for two days. If this was not you, do "
                     "nothing: without the link no account is made.\n"
-                    % (account["callsign"], self.settings.base_url, link))
+                    % (account["callsign"], where, link))
         else:
             subject = "A new password for %s" % account["callsign"]
             text = ("A new password was asked for the callsign %s at %s.\n\nTo choose "
                     "one, open:\n\n%s\n\nThe link works once, for two hours. If this was "
                     "not you, do nothing: the password stays as it is.\n"
-                    % (account["callsign"], self.settings.base_url, link))
+                    % (account["callsign"], where, link))
         self.mailer.send(account["email"], subject, text)
 
     def register(self, callsign_typed, email_typed, invite, address, suffix_typed="",
@@ -1713,10 +2091,8 @@ class Service:
                 told = self.radio_refused(db, account["id"], account["radio_suffix"],
                                           account["radio_cookie"])
                 if not told:
-                    db.execute("insert into radios (account, suffix, cookie, "
-                               "client_password, created) values (?, ?, ?, ?, ?)",
-                               (account["id"], account["radio_suffix"],
-                                account["radio_cookie"], "", now()))
+                    self.insert_radio(db, account["id"], account["radio_suffix"],
+                                      account["radio_cookie"])
             return self.new_session(db, account["id"]), told
 
     def new_session(self, db, account_id, life=SESSION_S):
@@ -1838,10 +2214,217 @@ class Service:
             wrong = self.radio_refused(db, account["id"], suffix, cookie)
             if wrong:
                 return False, wrong
-            db.execute("insert into radios (account, suffix, cookie, client_password, created) "
-                       "values (?, ?, ?, ?, ?)",
-                       (account["id"], suffix, cookie, "", now()))
+            self.insert_radio(db, account["id"], suffix, cookie)
         return True, "%s is added." % radio_id(account["callsign"], suffix)
+
+    @staticmethod
+    def insert_radio(db, account_id, suffix, cookie):
+        """a radio added, with the device id of its cookie, which a wBitx
+        that was a guest is known by"""
+        db.execute("insert into radios (account, suffix, cookie, client_password, created, "
+                   "device) values (?, ?, ?, ?, ?, ?)",
+                   (account_id, suffix, cookie, "", now(), device_of(guest_key(cookie))))
+
+    @staticmethod
+    def wbitx_suffix(db, account_id):
+        """a wBitx's name: none for the first, then 1, 2 and on"""
+        had = [row["suffix"] for row in db.execute(
+            "select suffix from radios where account = ?", (account_id,)).fetchall()]
+        if "" not in had:
+            return ""
+        number = 1
+        while str(number) in had:
+            number += 1
+        return str(number)
+
+    def wbitx_add(self, account, code_typed):
+        """the code on a wBitx's screen typed by its owner, signed in: it is
+        added to the account. Returns (ok, what to tell the owner)"""
+        cookie = tidy_secret(code_typed)
+        if not cookie:
+            return False, WBITX_CODE_WRONG
+        with self.store.open() as db:
+            suffix = self.wbitx_suffix(db, account["id"])
+            holder = self.key_holder(db, cookie)
+            if holder is not None and holder["account"] == account["id"]:
+                return True, "%s is yours already." % shown_name(account["callsign"],
+                                                                 holder["suffix"])
+            wrong = self.radio_refused(db, account["id"], suffix, cookie)
+            if wrong:
+                return False, WBITX_CODE_IN_USE if wrong == KEY_IN_USE else wrong
+            self.insert_radio(db, account["id"], suffix, cookie)
+        return True, ("%s is yours. Your wBitx says On line within a minute."
+                      % shown_name(account["callsign"], suffix))
+
+    def whoami(self, code):
+        """for a wBitx, POST /talkie/whoami: the callsign of the account its
+        code is added to, or ''"""
+        cookie = tidy_secret(code)
+        if not cookie:
+            return ""
+        with self.store.open() as db:
+            holder = db.execute("select accounts.callsign from radios join accounts on "
+                                "accounts.id = radios.account where radios.cookie = ? "
+                                "and accounts.status = 'active'", (cookie,)).fetchone()
+        return holder["callsign"] if holder else ""
+
+    def globe_places(self):
+        """for wbitx.net/globe/: how many wBitxs are visible now, and the
+        towns, or grid squares, they are in, each with how many. remote.py
+        keeps the table, a row for each, with its place and not its address"""
+        with self.store.open() as db:
+            total = db.execute("select count(*) from globe").fetchone()[0]
+            rows = db.execute("select place, lat, lon, count(*) from globe where place != '' "
+                              "group by place, lat, lon order by count(*) desc, place").fetchall()
+        return {"total": total, "places": [{"lat": row[1], "lon": row[2], "place": row[0],
+                                            "count": row[3]} for row in rows]}
+
+    # a wBitx as a guest, for remote.py, and registered at wbitx.net/manage
+
+    def guest(self, device):
+        with self.store.open() as db:
+            return db.execute("select * from guests where device = ?", (device,)).fetchone()
+
+    @staticmethod
+    def claim_refused(db, callsign, device, on_line=None):
+        """why a wBitx of that device id may not have a callsign, or '': it
+        is an account's, or another wBitx claimed it and was seen with it in
+        the last thirty days, or is on line with it now; on_line is the
+        callsigns guests on line have, each to its device id"""
+        if db.execute("select 1 from accounts where callsign = ? and status != 'pending'",
+                      (callsign,)).fetchone():
+            return "%s has an account already." % callsign
+        other = db.execute("select 1 from guests where callsign = ? and device != ? "
+                           "and seen >= ?", (callsign, device, now() - CLAIM_KEPT_S)).fetchone()
+        if other is not None or (on_line or {}).get(callsign, device) != device:
+            return "Another wBitx has the callsign %s." % callsign
+        return ""
+
+    def guest_signs_in(self, device, key, typed, on_line=None):
+        """a guest whose proof was right is kept, with its key if it is new,
+        and has the callsign it claims if it may. Returns (its number in the
+        guests table, the callsign it has or '')"""
+        claim = wbitx_callsign(typed)
+        with self.store.open() as db:
+            db.execute("insert or ignore into guests (device, key) values (?, ?)", (device, key))
+            if claim and self.claim_refused(db, claim, device, on_line):
+                claim = ""
+            db.execute("update guests set callsign = ?, seen = ? where device = ?",
+                       (claim, now(), device))
+            number = db.execute("select id from guests where device = ?",
+                                (device,)).fetchone()[0]
+        return number, claim
+
+    def guest_seen(self, device):
+        with self.store.open() as db:
+            db.execute("update guests set seen = ? where device = ?", (now(), device))
+
+    def guest_standing(self, device, claim):
+        """what has become of a guest on line: (the callsign of the account
+        it has been added to as a radio, or ''; whether it may stay as a
+        guest). It may not once it is barred, or once another has made an
+        account of the callsign it claims"""
+        with self.store.open() as db:
+            added = db.execute("select accounts.callsign from radios join accounts on "
+                               "accounts.id = radios.account where radios.device = ? "
+                               "and accounts.status = 'active'", (device,)).fetchone()
+            if added is not None:
+                return added[0], False
+            guest = db.execute("select banned from guests where device = ?",
+                               (device,)).fetchone()
+            if guest is None or guest[0]:
+                return "", False
+            if claim and db.execute("select 1 from accounts where callsign = ? and "
+                                    "status != 'pending'", (claim,)).fetchone():
+                return "", False
+        return "", True
+
+    def wbitx_register(self, code_typed, email_typed, callsign_typed, address):
+        """a wBitx registered at wbitx.net/manage: its code, an email address,
+        and a callsign, or if none is typed the one it claims as a guest. A
+        pending account is made and a link mailed, to wbitx.net; followed, a
+        password is chosen, and the account is active with the wBitx added,
+        by set_password() as at /register. Returns (ok, what to tell the
+        user)"""
+        if self.settings.registration == "closed":
+            return False, "Registration is not open yet."
+        cookie = tidy_secret(code_typed)
+        if not cookie:
+            return False, WBITX_CODE_WRONG
+        email = email_typed.strip()
+        if not EMAIL_FORM.match(email):
+            return False, "That does not look like an email address."
+        device = device_of(guest_key(cookie))
+        with self.store.open() as db:
+            if self.key_holder(db, cookie) is not None:
+                return False, WBITX_CODE_IN_USE
+            callsign = wbitx_callsign(callsign_typed)
+            if callsign_typed.strip() and not callsign:
+                return False, ("A callsign here is 4 to 6 letters and figures, with at least "
+                               "one letter: VU2ESE, or a name such as RAVI.")
+            if not callsign:
+                guest = db.execute("select callsign from guests where device = ?",
+                                   (device,)).fetchone()
+                callsign = guest["callsign"] if guest is not None else ""
+            if not callsign:
+                return False, ("Your wBitx has no callsign yet. Type the one you want, or "
+                               "set it on the wBitx first.")
+            wrong = self.claim_refused(db, callsign, device)
+            if wrong:
+                return False, wrong
+            if tried_too_often(db, "wbitx " + address, MAILS_AN_ADDRESS):
+                return False, "Too many tries from here. Try again in a quarter of an hour."
+            note_attempt(db, "wbitx " + address)
+            account = db.execute("select * from accounts where callsign = ?",
+                                 (callsign,)).fetchone()
+            if account is not None:
+                waiting = db.execute(
+                    "select 1 from tokens where account = ? and purpose = 'verify' "
+                    "and expires > ?", (account["id"], now())).fetchone()
+                if waiting and account["email"].lower() != email.lower():
+                    return False, ("%s is being registered with another address. Try again "
+                                   "in two days." % callsign)
+                db.execute("update accounts set email = ? where id = ?",
+                           (email, account["id"]))
+            else:
+                db.execute("insert into accounts (callsign, email, created) values (?, ?, ?)",
+                           (callsign, email, now()))
+            account = db.execute("select * from accounts where callsign = ?",
+                                 (callsign,)).fetchone()
+            self.mail_link(db, account, "verify", "", cookie, self.settings.wbitx_url + "/manage")
+        return True, ("We have mailed a link to %s. Open it to confirm the address and choose "
+                      "a password: then %s is yours, and your wBitx signs in as %s."
+                      % (email, callsign, callsign))
+
+    def radio_rename(self, account, radio, suffix_typed):
+        """the owner's new name for a radio, after the callsign"""
+        suffix = suffix_typed.strip().lower()
+        if suffix and not SUFFIX_FORM.match(suffix):
+            return False, ("A radio's name is up to ten letters and figures, with nothing "
+                           "else: home, zbitx, shack2.")
+        with self.store.open() as db:
+            mine = db.execute("select * from radios where id = ? and account = ?",
+                              (radio, account["id"])).fetchone()
+            if mine is None:
+                return False, "You have no such radio."
+            if mine["suffix"] == suffix:
+                return True, "It is called that already."
+            if db.execute("select 1 from radios where account = ? and suffix = ?",
+                          (account["id"], suffix)).fetchone():
+                return False, "You have a radio called %s already." % shown_name(
+                    account["callsign"], suffix)
+            db.execute("update radios set suffix = ? where id = ?", (suffix, radio))
+        return True, "It is %s now." % shown_name(account["callsign"], suffix)
+
+    def holder_of(self, cookie):
+        with self.store.open() as db:
+            return self.key_holder(db, cookie)
+
+    def is_registered(self, callsign):
+        """1 if the callsign has an account that is not waiting on its link"""
+        with self.store.open() as db:
+            return db.execute("select 1 from accounts where callsign = ? and status != "
+                              "'pending'", (callsign,)).fetchone() is not None
 
     def radio_new_cookie(self, account, radio, cookie_typed):
         """the cookie the owner made anew on the radio takes the old one's
@@ -1865,7 +2448,8 @@ class Service:
                     holder["callsign"], holder["suffix"])
             if holder is not None:
                 return False, KEY_IN_USE
-            db.execute("update radios set cookie = ? where id = ?", (cookie, radio))
+            db.execute("update radios set cookie = ?, device = ? where id = ?",
+                       (cookie, device_of(guest_key(cookie)), radio))
         return True, ("%s has its new radio key. It will come on line within a quarter of a "
                       "minute; the old key is no longer taken."
                       % radio_id(account["callsign"], found["suffix"]))
@@ -2037,6 +2621,28 @@ def page(title, body, account=None, guard=None, look_again_s=0):
             "</head><body>%s<main>%s"
             "<p class=\"foot\">Accounts for sBitx and zBitx owners.</p></main></body></html>\n"
             % (again, html.escape(title), nav_bar(account, guard), body))
+
+
+def wbitx_page(title, body, account=None, guard=None, is_whole_title=False):
+    """a page of wbitx.net/manage and /globe: its own look and header, the
+    wBitx's site, Manage and the globe, and who is signed in"""
+    right = ""
+    if account is not None:
+        right = ("<span class=\"who\">Signed in as <strong>%s</strong>"
+                 "<form method=\"post\" action=\"/manage/signout\">"
+                 "<input type=\"hidden\" name=\"guard\" value=\"%s\">"
+                 "<button>Sign out</button></form></span>"
+                 % (html.escape(account["callsign"]), guard))
+    return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<title>%s</title><link rel=\"stylesheet\" href=\"/manage/style.css\">"
+            "</head><body><header class=\"top\"><div class=\"wrap top-row\">"
+            "<a class=\"mark\" href=\"https://wbitx.net/\">wBitx</a>"
+            "<nav><a href=\"/manage/\">Manage</a><a href=\"/globe/\">Globe</a></nav>"
+            "%s</div></header>"
+            "<main class=\"wrap\">%s<p class=\"foot\">Your wBitx and its callsign.</p>"
+            "</main></body></html>\n"
+            % (html.escape(title if is_whole_title else title + " - wBitx"), right, body))
 
 
 def said(text, is_wrong=False):
@@ -2280,6 +2886,11 @@ class Handler(BaseHTTPRequestHandler):
             said(told, is_wrong)
             + "<p><a href=\"/\">&larr; Your radios</a></p><h2>Manage %s</h2>"
             "<p>%s%s &middot; added %s</p>"
+            "<h3>Its name</h3>"
+            "<form method=\"post\" action=\"/radios/rename\">%s"
+            "<label>%s- <input type=\"text\" name=\"suffix\" value=\"%s\" maxlength=\"10\" "
+            "autocapitalize=\"none\" placeholder=\"none\"></label>"
+            "<button>Rename</button></form>"
             "<h3>Did you make the radio a new key?</h3>"
             "<p>Only if you tapped <strong>RADIO_KEY</strong> on the radio and chose NEW KEY, "
             "to stop a copy of it signing in. Type the new twelve letters of RADIO_KEY here "
@@ -2296,7 +2907,8 @@ class Handler(BaseHTTPRequestHandler):
             "<button class=\"danger\">Remove %s</button></form>"
             % (name, "on line" if radio["online"] else "off line",
                " &middot; " + html.escape(radio["grid"]) if radio["grid"] else "",
-               when(radio["created"]), hidden, hidden, name)))
+               when(radio["created"]), hidden, html.escape(account["callsign"]),
+               html.escape(radio["suffix"]), hidden, hidden, name)))
 
     def help_page(self):
         """how things work, apart from the pages used every day"""
@@ -2682,6 +3294,221 @@ class Handler(BaseHTTPRequestHandler):
                                  "did.</p><table>%s</table><h2>The last %d days</h2>%s"
                                  % (rows, STATS_DAYS, day_table)))
 
+    # wbitx.net/manage, the author's of 2026-12-05: the same accounts, at
+    # the wBitx's own site, which nginx passes here with its Host
+
+    def is_for_wbitx(self):
+        host = self.headers.get("Host", "").rpartition(":")[0] or self.headers.get("Host", "")
+        return host.lower() == urllib.parse.urlsplit(self.service.settings.wbitx_url).hostname
+
+    def manage_page(self, title, body):
+        secret = self.session_secret()
+        account = self.service.session_account(secret)
+        return wbitx_page(title, body, account, self.form_guard(secret) if account else None)
+
+    def manage_home(self, account, told="", is_wrong=False, code="", email="", callsign=""):
+        """signed out, registering a wBitx; signed in, the account's wBitxs
+        and Add another"""
+        if account is None:
+            challenge, signature = self.service.pow_challenge()
+            body = ("<h1>Manage your wBitx</h1>%s"
+                    "<p>Your wBitx is on the air as soon as it is on WiFi. Register it to "
+                    "keep its callsign yours: nobody else can use it then.</p>"
+                    "<h2>Register</h2>"
+                    "<form method=\"post\" action=\"/manage/register\" data-pow-bits=\"%d\">"
+                    "<input type=\"hidden\" name=\"pow_challenge\" value=\"%s\">"
+                    "<input type=\"hidden\" name=\"pow_signature\" value=\"%s\">"
+                    "<input type=\"hidden\" name=\"pow_answer\" value=\"\">"
+                    "<noscript><p class=\"wrong\">This form needs scripts turned on: the "
+                    "browser does a little work before it is sent, to keep spammers "
+                    "out.</p></noscript>"
+                    "<label>The code of your wBitx <input type=\"text\" name=\"code\" "
+                    "class=\"code\" value=\"%s\" maxlength=\"20\" autocomplete=\"off\" "
+                    "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" "
+                    "placeholder=\"abcd-jklm-wxyz\" required></label>"
+                    "<p class=\"small\">On the wBitx: Settings, Device key.</p>"
+                    "<label>Your email address <input type=\"email\" name=\"email\" "
+                    "value=\"%s\" autocomplete=\"email\" required></label>"
+                    "<label>Callsign <input type=\"text\" name=\"callsign\" value=\"%s\" "
+                    "maxlength=\"6\" autocapitalize=\"characters\"></label>"
+                    "<p class=\"small\">4 to 6 letters and figures. Leave it empty to keep the "
+                    "one set on the wBitx.</p>"
+                    "<button>Register</button></form>"
+                    "<p>We mail a link to the address. Open it and choose a password: the "
+                    "callsign is yours then, and your wBitx signs in with it.</p>"
+                    "<p>Registered already? <a href=\"/manage/signin\">Sign in</a></p>"
+                    "<script src=\"/manage/pow.js\"></script>"
+                    % (said(told, is_wrong), self.service.settings.pow_bits, challenge,
+                       signature, html.escape(code), html.escape(email),
+                       html.escape(callsign)))
+            self.send(200, self.manage_page("Manage", body))
+            return
+        rows = ""
+        for radio in self.service.radios(account["id"]):
+            state = "<span class=\"on\">on line</span>"
+            if not radio["online"]:
+                state = "last seen %s" % when(radio["last_seen"])
+            rows += ("<tr><td>%s</td><td>%s</td><td class=\"code\">&hellip;%s</td></tr>"
+                     % (html.escape(shown_name(account["callsign"], radio["suffix"])), state,
+                        html.escape(radio["cookie"][-SECRET_GROUP:])))
+        if not rows:
+            rows = "<tr><td colspan=\"3\">None yet.</td></tr>"
+        body = ("<h1>Your wBitx</h1>%s"
+                "<table><tr><th>Name</th><th>State</th><th>Code</th></tr>%s</table>"
+                "<h2>Add another</h2>"
+                "<form method=\"post\" action=\"/manage/add\">"
+                "<input type=\"hidden\" name=\"guard\" value=\"%s\">"
+                "<label>The code of the wBitx <input type=\"text\" name=\"code\" class=\"code\" "
+                "maxlength=\"20\" autocomplete=\"off\" autocapitalize=\"none\" "
+                "autocorrect=\"off\" spellcheck=\"false\" placeholder=\"abcd-jklm-wxyz\" "
+                "required></label><p class=\"small\">On the wBitx: Settings, Device key.</p>"
+                "<button>Add</button></form>"
+                % (said(told, is_wrong), rows, self.form_guard(self.session_secret())))
+        self.send(200, self.manage_page(account["callsign"], body))
+
+    def manage_signin(self, told="", is_wrong=False, callsign=""):
+        self.send(200, self.manage_page("Sign in", "<h1>Sign in</h1>" + said(told, is_wrong)
+            + "<form method=\"post\" action=\"/manage/signin\">"
+            "<label>Callsign <input type=\"text\" name=\"callsign\" value=\"%s\" "
+            "maxlength=\"10\" autocapitalize=\"characters\" autocomplete=\"username\" "
+            "required></label>"
+            "<label>Password <input type=\"password\" name=\"password\" "
+            "autocomplete=\"current-password\" required></label>"
+            "<label class=\"tick\"><input type=\"checkbox\" name=\"remember\"> Remember me on "
+            "this device, for a month</label>"
+            "<button>Sign in</button></form>"
+            "<p><a href=\"%s/forgot\">Forgot the password?</a> &middot; "
+            "<a href=\"/manage/\">Register</a></p>"
+            % (html.escape(callsign), self.service.settings.base_url)))
+
+    def manage_password(self, secret, told="", is_wrong=False):
+        """the link mailed by /manage/register: a password chosen, and the
+        account is active with its wBitx"""
+        with self.service.store.open() as db:
+            account = self.service.token_account(db, secret)
+        if account is None:
+            self.send(200, self.manage_page("Choose a password", said(
+                "This link has been used or has run out. Register again for another.", True)
+                + "<p><a href=\"/manage/\">Register</a></p>"))
+            return
+        self.send(200, self.manage_page("Choose a password", said(told, is_wrong)
+            + "<h1>Choose a password</h1>"
+            "<p>A password for <strong>%s</strong>, of at least %d characters.</p>"
+            "<form method=\"post\" action=\"/manage/password\">"
+            "<input type=\"hidden\" name=\"t\" value=\"%s\">"
+            "<input type=\"hidden\" name=\"username\" value=\"%s\" autocomplete=\"username\">"
+            "<label>Password <input type=\"password\" name=\"password\" "
+            "autocomplete=\"new-password\" required></label>"
+            "<label>The same again <input type=\"password\" name=\"again\" "
+            "autocomplete=\"new-password\" required></label>"
+            "<button>Set the password</button></form>"
+            % (html.escape(account["callsign"]), PASSWORD_SHORTEST, html.escape(secret),
+               html.escape(account["callsign"]))))
+
+    def globe_page(self):
+        """the wBitxs that are visible, by town, on a globe: the author's of
+        2026-12-05, for anyone"""
+        self.send(200, wbitx_page("wBitx around the world",
+            "<h1>wBitx around the world</h1>"
+            "<p id=\"total\" aria-live=\"polite\"></p>"
+            "<canvas id=\"globe\"></canvas>"
+            "<p id=\"said\" aria-live=\"polite\">Touch a dot to see the town.</p>"
+            "<p class=\"small\">The wBitxs whose owners have made them visible, each in its "
+            "town as its network address says, or as its grid square when it has one set. "
+            "<a href=\"https://db-ip.com\" rel=\"noopener\">IP Geolocation by DB-IP</a></p>"
+            "<script src=\"/globe/globe.js\"></script>", is_whole_title=True),
+            policy=PAGE_POLICY + "; connect-src 'self'")
+
+    def manage_get(self, url, query):
+        account = self.service.session_account(self.session_secret())
+        if url.path in ("/globe", "/globe/"):
+            self.globe_page()
+        elif url.path == "/globe/globe.js":
+            self.send(200, GLOBE_SCRIPT, "text/javascript; charset=utf-8")
+        elif url.path == "/globe/places.json":
+            self.send(200, json.dumps(self.service.globe_places()), "application/json")
+        elif url.path == "/globe/land.json":
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "static", "land.json"), "rb") as file:
+                self.send(200, file.read(), "application/json", keep="public, max-age=86400")
+        elif url.path == "/manage/style.css":
+            self.send(200, WBITX_STYLE, "text/css; charset=utf-8")
+        elif url.path == "/manage/pow.js":
+            self.send(200, POW_SCRIPT, "text/javascript; charset=utf-8")
+        elif url.path in ("/manage", "/manage/", "/manage/register"):
+            told = ""
+            if account is not None and query.get("key") == ["in-use"]:
+                told = WBITX_CODE_IN_USE
+            self.manage_home(account, told, bool(told))
+        elif url.path == "/manage/signin":
+            self.manage_signin()
+        elif url.path == "/manage/password":
+            self.manage_password(query.get("t", [""])[0])
+        else:
+            self.send(404, self.manage_page("Not found", "<p>There is no such page.</p>"))
+
+    def manage_post(self, url, form):
+        site = self.service.settings.wbitx_url
+        origin = self.headers.get("Origin")
+        if origin is None:
+            is_ours = self.headers.get("Referer", "").startswith(site + "/")
+        else:
+            is_ours = origin == site
+        if not is_ours:
+            self.send(403, self.manage_page("Refused",
+                                            "<p>That form did not come from this site.</p>"))
+            return
+        secret = self.session_secret()
+        account = self.service.session_account(secret)
+        if url.path == "/manage/register":
+            if self.service.is_pow_done(form.get("pow_challenge", ""),
+                                        form.get("pow_signature", ""),
+                                        form.get("pow_answer", "")):
+                ok, told = self.service.wbitx_register(form.get("code", ""),
+                                                       form.get("email", ""),
+                                                       form.get("callsign", ""), self.address())
+            else:
+                ok, told = False, ("The form sat too long or was sent before the browser had "
+                                   "finished its work. Wait for the button and send it again.")
+            if ok:
+                self.send(200, self.manage_page("Register", "<h1>Look in your mail</h1>"
+                                                + said(told)))
+            else:
+                self.manage_home(None, told, True, form.get("code", ""), form.get("email", ""),
+                                 form.get("callsign", ""))
+        elif url.path == "/manage/password":
+            secret, told = self.service.set_password(form.get("t", ""),
+                                                     form.get("password", ""),
+                                                     form.get("again", ""))
+            if secret is None:
+                self.manage_password(form.get("t", ""), told, True)
+            else:
+                where = "/manage/?key=in-use" if told else "/manage/"
+                self.redirect(where, [self.session_cookie(secret)])
+        elif url.path == "/manage/signin":
+            is_remembered = form.get("remember", "") == "on"
+            secret, told = self.service.sign_in(form.get("callsign", ""),
+                                                form.get("password", ""), self.address(),
+                                                is_remembered)
+            if secret is None:
+                self.manage_signin(told, True, form.get("callsign", ""))
+            else:
+                self.redirect("/manage/", [self.session_cookie(
+                    secret, SESSION_S if is_remembered else None)])
+        elif account is None:
+            self.manage_signin("Sign in first.")
+        elif not hmac.compare_digest(form.get("guard", ""), self.form_guard(secret)):
+            self.send(403, self.manage_page("Refused",
+                                            "<p>That form did not come from this site.</p>"))
+        elif url.path == "/manage/signout":
+            self.service.sign_out(secret)
+            self.redirect("/manage/", [self.session_cookie("", 0)])
+        elif url.path == "/manage/add":
+            ok, told = self.service.wbitx_add(account, form.get("code", ""))
+            self.manage_home(account, told, not ok)
+        else:
+            self.send(404, self.manage_page("Not found", "<p>There is no such page.</p>"))
+
     # requests
 
     def do_HEAD(self):
@@ -2690,6 +3517,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(url.query)
+        if self.is_for_wbitx():
+            self.manage_get(url, query)
+            return
         account = self.service.session_account(self.session_secret())
         if url.path == "/style.css":
             self.send(200, STYLE, "text/css; charset=utf-8")
@@ -2744,6 +3574,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.home(account)
         elif url.path == "/register":
             self.register_form()
+        elif url.path == "/wbitx":
+            # a wBitx is set up at its own site now, the author's of 2026-12-05
+            self.send(302, "", headers=(("Location",
+                                         self.service.settings.wbitx_url + "/manage/"),))
         elif url.path == "/signin":
             self.signin_form()
         elif url.path == "/forgot":
@@ -2786,6 +3620,17 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             self.send(413, "too long\n", "text/plain")
+            return
+        if self.is_for_wbitx():
+            self.manage_post(url, {name: values[0] for name, values
+                                   in urllib.parse.parse_qs(body).items()})
+            return
+        if url.path == "/talkie/whoami":
+            # a wBitx, not a browser: its callsign once it is added, or WAIT
+            form = {name: values[0] for name, values in urllib.parse.parse_qs(body).items()}
+            callsign = self.service.whoami(form.get("code", ""))
+            self.send(200, "OK %s\n" % callsign if callsign else "WAIT\n",
+                      "text/plain; charset=utf-8")
             return
         if not self.is_from_this_site():
             self.send(403, self.page("Refused", "<p>That form did not come from this site.</p>"))
@@ -2855,6 +3700,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.home(account, told)
             else:
                 self.add_radio_page(account, told, True, form.get("suffix", ""))
+        elif url.path == "/radios/rename":
+            ok, told = False, "You have no such radio."
+            if form.get("radio", "").isdigit():
+                ok, told = self.service.radio_rename(account, int(form["radio"]),
+                                                     form.get("suffix", ""))
+            self.keys_page(account, form.get("radio", ""), told, not ok)
         elif url.path == "/radios/cookie":
             ok, told = False, "You have no such radio."
             if form.get("radio", "").isdigit():
@@ -2889,6 +3740,15 @@ def admin(settings, args):
                 print("%-10s %-9s %s  %-32s radios %d  %s" % (
                     a["callsign"], a["status"], when(a["created"]), a["email"], radios,
                     a["note"]))
+            return 0
+        if args.command in ("bar", "unbar"):
+            # remote.py lets go of a guest barred while on line, within
+            # REVOKED_LOOK_S, and refuses it after
+            found = db.execute("update guests set banned = ? where device = ?",
+                               (1 if args.command == "bar" else 0, args.callsign.lower()))
+            if found.rowcount == 0:
+                print("no wBitx guest of device %s" % args.callsign.lower())
+                return 1
             return 0
         account = db.execute("select * from accounts where callsign = ?",
                              (args.callsign.upper(),)).fetchone()
@@ -2936,7 +3796,7 @@ def main(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve")
     commands.add_parser("list")
-    for name in ("show", "suspend", "restore", "delete"):
+    for name in ("show", "suspend", "restore", "delete", "bar", "unbar"):
         commands.add_parser(name).add_argument("callsign")
     for name in ("set-email", "rename", "note"):
         one = commands.add_parser(name)

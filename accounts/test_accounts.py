@@ -15,6 +15,7 @@ that the answer it finds is one the service takes.
 """
 
 import hashlib
+import hmac
 import http.client
 import decodes
 import json
@@ -109,6 +110,18 @@ class Browser:
         return self.post("/register", form)
 
 
+class WbitxBrowser(Browser):
+    """a browser at wbitx.net, which nginx passes here with its Host"""
+
+    def __init__(self, port):
+        super().__init__(port)
+        self.origin = "https://wbitx.net"
+
+    def ask(self, method, path, form=None, headers=None, body=None):
+        return super().ask(method, path, form, dict({"Host": "wbitx.net"}, **(headers or {})),
+                           body)
+
+
 class AccountsTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -175,6 +188,207 @@ class AccountsTest(unittest.TestCase):
         self.assertIn("Signed in as <strong>VU2ESE</strong>", text)
         self.assertIn("vu2ese-home", text)
         self.assertEqual(self.service.radio_called("vu2ese-home")["cookie"], "abcdefghjkmn")
+
+    # a wBitx, registered at wbitx.net/manage, and asking who it is
+    def whoami(self, code):
+        _, text = Browser(self.port).ask("POST", "/talkie/whoami", form={"code": code},
+                                         headers={"Origin": "http://elsewhere"})
+        return text
+
+    def guest(self, code, claim):
+        """a wBitx on line as a guest once, claiming a callsign, as remote.py
+        keeps it"""
+        key = accounts.guest_key(accounts.tidy_secret(code))
+        device = accounts.device_of(key)
+        return self.service.guest_signs_in(device, key, claim)[1]
+
+    def manage_register(self, browser, code="abcd-efgh-jkmn", email="farhan@example.org",
+                        callsign=""):
+        _, text = browser.get("/manage/")
+        challenge = browser.hidden(text, "pow_challenge")
+        return browser.post("/manage/register", {
+            "code": code, "email": email, "callsign": callsign,
+            "pow_challenge": challenge, "pow_signature": browser.hidden(text, "pow_signature"),
+            "pow_answer": solve(challenge, 8)})[1]
+
+    def test_my_sbitx_net_wbitx_sends_the_browser_to_wbitx_net(self):
+        status, _ = self.browser.get("/wbitx")
+        self.assertEqual(status, 302)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection.request("GET", "/wbitx")
+        answer = connection.getresponse()
+        self.assertEqual(answer.getheader("Location"), "https://wbitx.net/manage/")
+        connection.close()
+        # and wbitx.net's pages are not my.sbitx.net's
+        self.assertEqual(self.browser.get("/manage/")[0], 404)
+        status, text = WbitxBrowser(self.port).get("/")
+        self.assertEqual(status, 404)
+        self.assertIn("<title>Not found - wBitx</title>", text)
+
+    def test_a_wbitx_registered_at_manage_with_its_guests_callsign(self):
+        browser = WbitxBrowser(self.port)
+        status, text = browser.get("/manage/")
+        self.assertEqual(status, 200)
+        self.assertIn("<title>Manage - wBitx</title>", text)
+        self.assertIn('href="https://wbitx.net/"', text)
+        self.assertIn('href="/manage/style.css"', text)
+        self.assertIn("data-pow-bits", text)
+        self.assertEqual(browser.get("/manage/style.css")[0], 200)
+        self.assertEqual(browser.get("/manage/pow.js")[1], accounts.POW_SCRIPT)
+        # no callsign typed, and the talkie has none: it is asked for
+        self.assertIn("no callsign yet", self.manage_register(browser))
+        self.assertEqual(self.guest("abcd-efgh-jkmn", "vu2ese"), "VU2ESE")
+        self.assertEqual(self.whoami("abcdefghjkmn"), "WAIT\n")
+        text = self.manage_register(browser)
+        self.assertIn("We have mailed a link", text)
+        self.assertIn("your wBitx signs in as VU2ESE", text)
+        to, _, mailed = self.mail.sent[-1]
+        self.assertEqual(to, "farhan@example.org")
+        self.assertIn("https://wbitx.net/manage/password?t=", mailed)
+        self.assertIn("at wbitx.net", mailed)
+        # nothing is added until the link is followed and a password chosen
+        self.assertEqual(self.service.radios_of("VU2ESE"), [])
+        _, text = browser.get("/manage/password?t=" + self.mail.last_link())
+        self.assertIn("A password for <strong>VU2ESE</strong>", text)
+        _, text = browser.post("/manage/password", {"t": self.mail.last_link(),
+                                                    "password": PASSWORD, "again": PASSWORD})
+        self.assertIn("Signed in as <strong>VU2ESE</strong>", text)
+        self.assertIn("<h1>Your wBitx</h1>", text)
+        self.assertIn("&hellip;jkmn", text)
+        radio = self.service.radio_called("vu2ese")
+        self.assertEqual(radio["cookie"], "abcdefghjkmn")
+        self.assertEqual(radio["device"], accounts.device_of(accounts.guest_key("abcdefghjkmn")))
+        self.assertEqual(self.whoami("abcd-efgh-jkmn"), "OK VU2ESE\n")
+        # the guest is told, by remote.py, which asks this
+        self.assertEqual(self.service.guest_standing(radio["device"], "VU2ESE"),
+                         ("VU2ESE", False))
+        # the same account at my.sbitx.net, by its password
+        _, text = Browser(self.port).post("/signin", {"callsign": "vu2ese",
+                                                      "password": PASSWORD})
+        self.assertIn("Signed in as <strong>VU2ESE</strong>", text)
+        # add another, named on; a code in use is refused
+        for code, said in (("pqrs-tuvw-xyza", "VU2ESE-1 is yours"),
+                           ("abcd-efgh-jkmn", "is yours already")):
+            _, page = browser.get("/manage/")
+            _, text = browser.post("/manage/add", {"guard": browser.hidden(page, "guard"),
+                                                   "code": code})
+            self.assertIn(said, text)
+        self.assertIn("&hellip;xyza", text)
+        _, page = browser.get("/manage/")
+        _, text = browser.post("/manage/add", {"guard": "wrong", "code": "bcde-fghj-kmnp"})
+        self.assertIn("did not come from this site", text)
+        _, text = browser.post("/manage/signout", {"guard": browser.hidden(page, "guard")})
+        self.assertIn("Register", text)
+        self.assertNotIn("Signed in as", text)
+        # and signed in again, at wbitx.net
+        _, text = browser.post("/manage/signin", {"callsign": "VU2ESE", "password": PASSWORD})
+        self.assertIn("Signed in as <strong>VU2ESE</strong>", text)
+
+    def test_a_wbitx_registered_with_a_callsign_typed_and_the_rules(self):
+        browser = WbitxBrowser(self.port)
+        # any word of 4 to 6 letters and figures with a letter in it
+        self.assertIn("4 to 6 letters", self.manage_register(browser, callsign="VU2ESE7"))
+        self.assertIn("4 to 6 letters", self.manage_register(browser, callsign="1234"))
+        self.assertIn("not the code", self.manage_register(browser, code="abcd",
+                                                           callsign="RAVI"))
+        self.assertIn("does not look like an email", self.manage_register(
+            browser, email="nobody", callsign="RAVI"))
+        # another device's claim, seen lately, is refused; an account's too
+        self.guest("pqrs-tuvw-xyza", "RAVI")
+        self.assertIn("Another wBitx has the callsign RAVI",
+                      self.manage_register(browser, callsign="ravi"))
+        self.make_account("VU2XYZ", "xyz@example.org", Browser(self.port))
+        self.assertIn("VU2XYZ has an account already",
+                      self.manage_register(browser, callsign="VU2XYZ"))
+        # a callsign with no figure, typed, overrides the guest's own
+        self.guest("abcd-efgh-jkmn", "VU2ESE")
+        self.assertIn("mailed a link", self.manage_register(browser, callsign="farhan"))
+        _, text = browser.post("/manage/password", {"t": self.mail.last_link(),
+                                                    "password": PASSWORD, "again": PASSWORD})
+        self.assertIn("Signed in as <strong>FARHAN</strong>", text)
+        # a code in use already
+        self.assertIn("in use already", self.manage_register(WbitxBrowser(self.port),
+                                                             callsign="OTHER"))
+        # a form from another site
+        _, text = WbitxBrowser(self.port).ask("POST", "/manage/register", form={},
+                                              headers={"Origin": "https://evil.example"})
+        self.assertIn("did not come from this site", text)
+
+    def test_a_guests_claim(self):
+        # taken, kept for its device, refused to another while it is fresh
+        self.assertEqual(self.guest("abcd-efgh-jkmn", "vu2ese"), "VU2ESE")
+        self.assertEqual(self.guest("abcd-efgh-jkmn", "vu2ese"), "VU2ESE")
+        self.assertEqual(self.guest("pqrs-tuvw-xyza", "VU2ESE"), "")
+        with self.service.store.open() as db:
+            db.execute("update guests set seen = seen - ? where callsign = 'VU2ESE'",
+                       (accounts.CLAIM_KEPT_S + 60,))
+        self.assertEqual(self.guest("pqrs-tuvw-xyza", "VU2ESE"), "VU2ESE")
+        # nor an account's, nor what is not a wBitx's callsign
+        self.make_account("VU3AAA", "a@example.org", Browser(self.port))
+        for claim in ("VU3AAA", "-", "AB", "1234567", "VU2/P", "ANON"):
+            self.assertEqual(self.guest("bcde-fghj-kmnp", claim), "", claim)
+        self.assertEqual(accounts.guest_name("7f3a09c2", ""), "ANON-7F3A")
+        self.assertEqual(accounts.guest_name("7f3a09c2", "RAVI"), "RAVI?")
+
+    def test_the_guest_key_and_device_id(self):
+        key = accounts.guest_key("abcdjklmwxyz")
+        self.assertEqual(key, hmac.new(b"abcdjklmwxyz", b"zbitx-guest-1",
+                                       hashlib.sha256).hexdigest())
+        self.assertEqual(accounts.device_of(key), hashlib.sha256(key.encode()).hexdigest()[:8])
+        self.assertRegex(accounts.device_of(key), r"^[0-9a-f]{8}$")
+
+    def test_a_radio_is_kept_with_its_device_id_and_a_new_cookie_changes_it(self):
+        browser = self.make_account()
+        self.add_radio(browser, "home", "abcd-efgh-jkmn")
+        radio = self.service.radio_called("vu2ese-home")
+        self.assertEqual(radio["device"], accounts.device_of(accounts.guest_key("abcdefghjkmn")))
+        self.service.radio_new_cookie(self.service.radios_of("VU2ESE")[0], radio["id"],
+                                      "pqrs-tuvw-xyza")
+        self.assertEqual(self.service.radio_called("vu2ese-home")["device"],
+                         accounts.device_of(accounts.guest_key("pqrstuvwxyza")))
+        # a database from before has its radios' device ids filled in
+        with self.service.store.open() as db:
+            db.execute("update radios set device = ''")
+        accounts.Store(self.service.settings.database)
+        self.assertEqual(self.service.radio_called("vu2ese-home")["device"],
+                         accounts.device_of(accounts.guest_key("pqrstuvwxyza")))
+
+    def test_the_wbitx_globe_shows_towns_and_how_many(self):
+        browser = WbitxBrowser(self.port)
+        status, text = browser.get("/globe/")
+        self.assertEqual(status, 200)
+        self.assertIn("<title>wBitx around the world</title>", text)
+        self.assertIn('<canvas id="globe">', text)
+        self.assertIn('<script src="/globe/globe.js">', text)
+        self.assertIn("db-ip.com", text)
+        self.assertEqual(browser.get("/globe/globe.js")[1], accounts.GLOBE_SCRIPT)
+        self.assertTrue(browser.get("/globe/land.json")[1].startswith("[[["))
+        self.assertEqual(json.loads(browser.get("/globe/places.json")[1]),
+                         {"total": 0, "places": []})
+        # remote.py's rows, one for each visible wBitx on line
+        with self.service.store.open() as db:
+            for radio, lat, lon, place in ((1, 17.4, 78.5, "Hyderabad, IN"),
+                                           (-2, 17.4, 78.5, "Hyderabad, IN"),
+                                           (-3, 41.5, -73.0, "FN31")):
+                db.execute("insert into globe (radio, lat, lon, place) values (?, ?, ?, ?)",
+                           (radio, lat, lon, place))
+            db.execute("insert into globe (radio) values (-4)")
+        self.assertEqual(json.loads(browser.get("/globe/places.json")[1]), {
+            "total": 4, "places": [
+                {"lat": 17.4, "lon": 78.5, "place": "Hyderabad, IN", "count": 2},
+                {"lat": 41.5, "lon": -73.0, "place": "FN31", "count": 1}]})
+        # it is wbitx.net's, not my.sbitx.net's
+        self.assertEqual(self.browser.get("/globe/")[0], 404)
+
+    def test_customer_service_bars_a_guest(self):
+        key = accounts.guest_key("abcdefghjkmn")
+        device = accounts.device_of(key)
+        self.service.guest_signs_in(device, key, "-")
+        self.assertEqual(self.service.guest_standing(device, ""), ("", True))
+        self.assertEqual(self.admin("bar", device), 0)
+        self.assertEqual(self.service.guest_standing(device, ""), ("", False))
+        self.assertEqual(self.admin("unbar", device), 0)
+        self.assertEqual(self.admin("bar", "00000000"), 1)
 
     def test_a_radio_just_added_is_waited_for(self):
         browser = self.make_account()
@@ -710,6 +924,7 @@ class AccountsTest(unittest.TestCase):
         status, text = Browser(self.port).get("/map.json")
         self.assertEqual(status, 200)
         home = self.service.radio_called("vu2ese-home")
+        # each radio by its name too, VU2ESE-home, the author's of 2026-10-25
         self.assertEqual(json.loads(text), [{"radio": home["id"], "callsign": "VU2ESE",
                                              "name": "VU2ESE-home",
                                              "grid": "MK97", "lat": 17.5, "lon": 79.0,

@@ -21,7 +21,8 @@ challenge. Nothing here is inside TLS: the author's ruling, since these are
 amateur radio communications and all that is wanted is to be sure who is
 on the line; so no secret is ever sent, only proofs made with one.
 
-    CHALLENGE <32 hex digits>                      from here, first
+    CHALLENGE <32 hex digits> 2                    from here, first; 2 is the
+                                                   protocol's number
     AUTH radio <callsign> <nonce> <proof>          from a radio's daemon, or
     AUTH client <radio's name> <nonce> <proof>     from a client
     WELCOME <radio's name> <proof>                 from here
@@ -51,6 +52,81 @@ every quarter of a minute, while it shows its cookie and waits; so an
 address is turned away only after a hundred wrong proofs in a quarter of an
 hour, which no radio waiting to be added comes near and which makes
 guessing at twelve letters over the network hopeless.
+
+A WBITX AS A GUEST
+
+The author's design of 5 December 2026: a new wBitx is on the air as soon
+as it is on WiFi, with no account. It signs in as a guest, by its device
+id, eight hex digits, and the callsign its owner set on it, or "-":
+
+    AUTH guest 7f3a09c2 VU2ESE <nonce> <proof>
+    KEY?                         from here, to a device never seen before
+    KEY <its guest key>          and the key is kept, the first time
+    WELCOME VU2ESE? <proof>
+
+accounts.guest_key() and device_of() say what the two are; the proof is
+made as a radio's, with the guest key in place of the stretched cookie, and
+"guest" and the device id in its words. The key is taken on trust the
+first time, once its hash is the device id and the proof is right: a
+guest has nothing to lose but its name. It has the callsign it claims
+unless that is an account's, or another wBitx's that was seen with it in
+the last thirty days, and is then named VU2ESE?; with none it is ANON and
+the first of its device id, ANON-7F3A. A wrong proof, a key that is not
+the device's, or a device barred by customer service, is a wrong try, as
+a radio's is. At most GUESTS_AN_ADDRESS are on line from one address.
+
+A guest is then a radio on the line like any other, by a number of its
+own: the negative of its row in the guests table, so that what is kept
+here by a radio's number works for it, and what is written to the
+database by a radio's number touches nothing. It is heard and called and
+sent text as its callsign, VU2ESE, and named in what it says by its name,
+VU2ESE? or ANON-7F3A; an ANON is not called. Nothing of a guest is
+streamed or kept: not its sound, its settings or its FT8, and no client
+joins it; its grid is held here while it is on line, for the globe, and
+not written down. Once its talkie has been added to an account at
+wbitx.net/manage, which the device id kept with every radio tells, it is
+told so, "REGISTERED VU2ESE", and let go, within REVOKED_LOOK_S, and signs
+in as a radio from then on.
+
+SEEN, AND WHO IS THERE
+
+The author's design of 5 December 2026, for the wBitx. A radio is
+visible unless it has said otherwise (the author's, later on 5 December
+2026: everybody is seen, unless they turn it off). A radio of protocol 2
+says it in each ALLOWS, "visible" among its words or not; the sBitx, the
+zBitx and the wBitxs of before, of protocol 1, never say, and are visible.
+The globe is of wBitxs alone: guests, and radios of protocol 2. Being visible is what
+the two lines below tell of, and what puts it on the globe at
+wbitx.net/globe/:
+
+    PRESENT 27185 ANON-7F3A VU2ESE VU2ESE? +2
+                                 from here, unasked, the author's of the
+                                 same day: who is in each room a radio is
+                                 in, its dial's and those it listens to,
+                                 the visible ones by the names they are
+                                 shown by, sorted, thirty at most, and how
+                                 many more are there, unnamed; when it comes
+                                 into the room, and whenever who is there
+                                 changes, once a second at most
+    WATCH VU2ESE VU3XYZ          these callsigns, twenty at most, are
+                                 watched, in place of those before; WATCH
+                                 alone watches none. Each is answered at
+                                 once, and again whenever it changes,
+    ONLINE VU2ESE 1              1 while a radio or a guest of that
+                                 callsign is on line and visible, 0 when
+                                 not
+
+Both are sent to radios of protocol 2 alone, below; a radio that sends
+PRESENT <kHz> is sent the room's as a change is, once a second at most.
+What is watched is forgotten when the line closes. The globe is the table globe of the database, a row for each
+visible radio on line, written here and read by accounts.py: where it is,
+by the grid it sends, which for a guest is kept here and nowhere else, or
+else by the town ip_places.py has for its address, and never the address.
+
+A line on the kept connection that this end does not know is answered
+"ERROR UNKNOWN <its first word>", once a second at most, and the line is
+kept: until 5 December 2026 it closed the line, and the talkies sending
+WATCH to a service that did not know it were let go every few seconds.
 
 WHAT A RADIO'S DAEMON SAYS NEXT
 
@@ -265,6 +341,37 @@ radios what it says to tell them. A radio removed on the website, given a
 new cookie there, or whose owner is suspended, is let go within
 REVOKED_LOOK_S, its stream with it.
 
+A radio that says "gsm" among what it allows may speak GSM 06.10, ten
+frames to a packet of 366 bytes, and is sent it so; one that says
+"private" is sent private speech, encrypted by the talkies, which none
+other is (voip.py). The packets' lengths tell them from the rest.
+
+TEXT, A WORD AT A TIME
+
+The author's design of 14 November 2026, for the wifitalkie: text keyed in
+Morse, or typed, goes a word at a time, live, to a callsign or a room, as
+CW does on the air, and is heard at the far end as Morse. A radio that
+takes it says "text" among what it allows, and is told the time, the
+service's clock in seconds since 1970, that it may know the time without a
+clock of its own:
+
+    TIME 1763112000
+
+It sends each word on the connection it keeps,
+
+    TEXT VU2XZ 12 HELLO          to a callsign, at 12 words a minute
+    TEXT 7074 12 HELLO           to everyone in the 7074 kHz room
+
+and each radio that takes text and is that callsign, or is in that room,
+but the one that sent it, is sent the word with whose it is:
+
+    TEXT VU2ESE VU2XZ 12 HELLO
+
+The one that sent it is told how many it went to, "TEXT SENT 1", and 0
+means nobody had it. Nothing is kept: one who is not on line misses it, as
+on the air. A radio may send TEXT_A_SECOND words a second, with a burst of
+TEXT_BURST; more are refused, "ERROR TEXT too fast".
+
 NOTHING IS SENT THAT NOBODY ASKED FOR
 
 The author's rule. A radio that is on line and not in use costs a line a
@@ -335,9 +442,35 @@ REQUEST_LONGEST = 8192
 PAGE_QUIET_S = 20
 USAGE_EVERY_S = 300
 ALLOWED_OF_OLD = frozenset(("remote", "streaming"))
-ALLOWED_WORDS = frozenset(("remote", "streaming", "voip"))
+ALLOWED_WORDS = frozenset(("remote", "streaming", "voip", "text", "gsm", "private",
+                           "visible"))
+# a word of text: to a callsign or a room's kHz, at a speed, one word
+TEXT_LINE = re.compile(r"^TEXT ([A-Z0-9/]{3,10}|[0-9]{1,6}) ([0-9]{1,2}) ([!-~]{1,40})$")
+TEXT_WPM_LEAST = 5
+TEXT_WPM_MOST = 60
+# words a radio may send, as a bucket: so many a second, and a burst
+TEXT_A_SECOND = 5
+TEXT_BURST = 20
 VOIP_SWEEP_S = 1
+# who is in a room, PRESENT, and the callsigns watched, WATCH
+PRESENT_LINE = re.compile(r"^PRESENT ([0-9]{1,6})$")
+PRESENT_NAMED_MOST = 30
+# a room's PRESENT is sent to each radio in it no oftener than this
+PRESENT_EVERY_S = 1.0
+# an unknown line is answered no oftener than this
+UNKNOWN_EVERY_S = 1.0
+WATCH_LINE = re.compile(r"^WATCH((?: [A-Za-z0-9]{1,10}\??){0,20})$")
 REVOKED_LOOK_S = 20
+# the protocol's number, said after the challenge: 1 is all that came before
+# 5 December 2026, 2 adds the guest, visible, PRESENT, WATCH and ONLINE, and
+# unknown lines answered and not closed. A radio says its own in ALLOWS,
+# proto=2, and each end uses the lower of the two
+PROTOCOL_VERSION = 2
+ALLOWS_PROTO = re.compile(r"^proto=([0-9]{1,3})$")
+ALLOWS_FIRMWARE = re.compile(r"^fw=([0-9]{1,20})$")
+GUESTS_AN_ADDRESS = 10
+DEVICE_FORM = re.compile(r"^[0-9a-f]{%d}$" % accounts.DEVICE_DIGITS)
+GUEST_KEY_FORM = re.compile(r"^[0-9a-f]{64}$")
 DECODES_KEPT_EVERY_S = 2
 DECODES_REMEMBERED = 400
 DECODE_LINE = re.compile(
@@ -405,20 +538,39 @@ class Remote:
         self.spoken = 0      # and of speech sent
         # how much the service was used since tell_usage() last said
         self.usage = dict.fromkeys(("came", "turned away", "most", "heard", "sent",
-                                    "kept back", "spoken", "decodes"), 0)
+                                    "kept back", "spoken", "decodes", "texts"), 0)
         self.heard_at_start = 0
         self.cookie_keys = {}  # a radio's id -> its stretched cookie, while it is on line
         with self.store.open() as db:
             db.execute("update radios set online = 0, listeners = 0, listener_places = ''")
+            db.execute("delete from globe")
         self.places = ip_places.Places(settings.ip_places)
+        self.towns = ip_places.Towns(ip_places.towns_path(settings.ip_places)
+                                     if settings.ip_places else "")
         self.decodes = decodes.Decodes(settings.decodes)
         self.decodes_waiting = []  # what radios have copied and is not yet in the file
         self.decodes_said = {}     # a radio's id -> the last messages it said, to know a repeat
         self.allowed = {}          # a radio's id -> what its owner allows: "remote", "streaming"
         self.owners_listening = set()  # those listening who are the radio's owner, signed in
         self.callsign_of = {}      # a radio's id -> its account's callsign, while it is on line
+        self.name_of = {}          # and the name it is shown by: the callsign, VU2ESE?, ANON-7F3A
+        self.guests = {}           # a guest's number -> what greet_guest() made of it, on line
+        self.visible = set()       # the radios whose last ALLOWS said visible
+        self.watching = {}         # a radio's id -> the callsigns it watches
+        self.online_told = {}      # a callsign -> True, once watchers were told it is on line
+        self.present_sent = {}     # (a radio's id, a room) -> when its PRESENT was last sent
+        self.present_due = set()   # (a radio's id, a room) whose PRESENT is waiting its second
+        self.grids = {}            # a radio's id -> the grid it said, while it is on line
+        self.address_of = {}       # a radio's id -> where its line comes from, while on line
+        self.unknown_told = {}     # a radio's id -> when it was last told a line was unknown
+        self.proto_of = {}         # a radio's id -> the protocol it says it speaks, 1 unsaid
+        self.firmware_told = set() # the radios whose firmware has been said, while on line
+        self.text_tokens = {}      # a radio's id -> (words it may yet send, when that was)
         self.voip = voip.Voip(self.send_voip, self.tell_radio, settings.voip_packets_a_second,
-                              lambda text: self.say(text))
+                              lambda text: self.say(text),
+                              lambda seconds, function:
+                                  asyncio.get_running_loop().call_later(seconds, function))
+        self.voip.rooms_changed = self.room_changed
 
     def say(self, text):
         print("remote: %s" % text, flush=True)
@@ -451,9 +603,13 @@ class Remote:
         else:
             radio = self.service.radio_called(name)
             tried = [(radio, radio["client_key"])] if radio is not None else []
-        for radio, key in tried:
-            if key and hmac.compare_digest(answer, proof(key, side, name, challenge, nonce)):
-                return radio, key
+        # a window built before the challenge had the protocol's number
+        # after it signs the whole line's rest, and is let in, and answered
+        # in the same words
+        for said in (challenge, "%s %d" % (challenge, PROTOCOL_VERSION)):
+            for radio, key in tried:
+                if key and hmac.compare_digest(answer, proof(key, side, name, said, nonce)):
+                    return radio, key, said
         return None
 
     async def greet(self, reader, writer, address):
@@ -463,11 +619,15 @@ class Remote:
             writer.write(b"ERROR AUTH too many wrong tries from here\n")
             return None, None
         challenge = secrets.token_hex(16)
-        writer.write(("CHALLENGE %s\n" % challenge).encode())
+        writer.write(("CHALLENGE %s %d\n" % (challenge, PROTOCOL_VERSION)).encode())
         words = (await self.read_line(reader, HELLO_WAIT_S)).split()
+        if words[:2] == ["AUTH", "guest"] and len(words) == 6:
+            guest = await self.greet_guest(reader, writer, address, challenge, words[2:])
+            return ("radio", guest) if guest is not None else (None, None)
         if (len(words) != 5 or words[0] != "AUTH" or words[1] not in ("radio", "client")
                 or not re.fullmatch(r"[0-9a-f]{32}", words[3])):
-            writer.write(b"ERROR AUTH expected: AUTH radio|client <name> <nonce> <proof>\n")
+            writer.write(b"ERROR AUTH expected: AUTH radio|client <name> <nonce> <proof>, "
+                         b"or AUTH guest <device> <callsign or -> <nonce> <proof>\n")
             return None, None
         side, name, nonce = words[1], words[2][:40], words[3]
         found = await asyncio.get_running_loop().run_in_executor(
@@ -482,15 +642,75 @@ class Remote:
                               "password: check the name, and sign in once at the website "
                               "with that password\n" % name.lower()).encode())
             return None, None
-        radio, key = found
+        radio, key, said = found
         writer.write(("WELCOME %s %s\n" % (
             accounts.radio_id(radio["callsign"], radio["suffix"]),
-            proof(key, "server", name, challenge, nonce))).encode())
+            proof(key, "server", name, said, nonce))).encode())
         if side == "radio":
             with self.store.open() as db:
                 db.execute("update radios set last_seen = ? where id = ?",
                            (accounts.now(), radio["id"]))
         return side, radio
+
+    @staticmethod
+    def is_guest(radio):
+        return radio < 0
+
+    async def greet_guest(self, reader, writer, address, challenge, words):
+        """a wBitx with no account: its device id, the callsign it claims or
+        '-', its nonce and its proof. Returns what it is, as a radio's row
+        would say, or None"""
+        device, claim, nonce, answer = words
+        if not DEVICE_FORM.match(device) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            writer.write(b"ERROR AUTH expected: AUTH guest <device> <callsign or -> "
+                         b"<nonce> <proof>\n")
+            return None
+        kept = self.service.guest(device)
+        key = kept["key"] if kept is not None else None
+        if kept is None:
+            # never seen: the key is asked for, and taken if it is the device's
+            writer.write(b"KEY?\n")
+            said = (await self.read_line(reader, HELLO_WAIT_S)).split()
+            if (len(said) == 2 and said[0] == "KEY" and GUEST_KEY_FORM.match(said[1])
+                    and accounts.device_of(said[1]) == device):
+                key = said[1]
+        refusal = ""
+        if key is None:
+            refusal = "that is not the key of that device"
+        elif not hmac.compare_digest(answer, proof(key, "guest", device, challenge, nonce)):
+            refusal = "wrong proof for that device"
+        elif kept is not None and kept["banned"]:
+            refusal = "this wBitx is barred from the service"
+        if refusal:
+            self.wrong.setdefault(address, []).append(time.time())
+            writer.write(("ERROR AUTH %s\n" % refusal).encode())
+            return None
+        number = -kept["id"] if kept is not None else None
+        from_there = [each for each, guest in self.guests.items()
+                      if guest["address"] == address and each != number]
+        if len(from_there) >= GUESTS_AN_ADDRESS:
+            writer.write(b"ERROR AUTH too many wBitx guests on line from here\n")
+            return None
+        on_line = {guest["callsign"]: guest["device"] for guest in self.guests.values()
+                   if guest["callsign"]}
+        number, callsign = self.service.guest_signs_in(device, key, claim, on_line)
+        guest = {"id": -number, "device": device, "callsign": callsign, "key": key,
+                 "name": accounts.guest_name(device, callsign), "address": address}
+        writer.write(("WELCOME %s %s\n" % (
+            guest["name"], proof(key, "server", device, challenge, nonce))).encode())
+        return guest
+
+    def is_still_the_guest(self, guest):
+        """whether a guest on line may stay one: once its talkie has been
+        added to an account it is told the callsign, REGISTERED VU2ESE, and
+        let go, to sign in as a radio; one barred, or whose callsign another
+        has made an account of, is let go and comes back as it may"""
+        registered, is_welcome = self.service.guest_standing(guest["device"],
+                                                             guest["callsign"])
+        if registered:
+            self.tell_radio(guest["id"], "REGISTERED %s" % registered)
+            self.say("%s is registered as %s" % (guest["name"], registered))
+        return is_welcome
 
     async def meet(self, reader, writer):
         address = writer.get_extra_info("peername")[0]
@@ -501,7 +721,7 @@ class Remote:
             if side is None:
                 await writer.drain()
             elif side == "radio":
-                is_kept = await self.radio(radio, reader, writer)
+                is_kept = await self.radio(radio, reader, writer, address)
             else:
                 await self.join(radio, reader, writer)
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -512,12 +732,12 @@ class Remote:
 
     # a radio's daemon
 
-    async def radio(self, device, reader, writer):
+    async def radio(self, device, reader, writer, address=""):
         """says whether the connection was handed on, to a session, and is
         not to be closed here"""
         words = (await self.read_line(reader, HELLO_WAIT_S)).split()
         if words == ["radio"]:
-            await self.radio_line(device, reader, writer)
+            await self.radio_line(device, reader, writer, address)
             return False
         if len(words) == 2 and words[0] == "session":
             awaited = self.awaited.get(words[1])
@@ -530,9 +750,13 @@ class Remote:
         writer.write(b"ERROR expected: radio, or session <token>\n")
         return False
 
-    async def radio_line(self, device, reader, writer):
+    async def radio_line(self, device, reader, writer, address=""):
         radio = device["id"]
-        name = accounts.radio_id(device["callsign"], device["suffix"])
+        is_guest = self.is_guest(radio)
+        if is_guest:
+            name = device["name"]
+        else:
+            name = accounts.radio_id(device["callsign"], device["suffix"])
         before = self.lines.get(radio)
         if before is not None:
             before.close()
@@ -541,17 +765,35 @@ class Remote:
             db.execute("update radios set online = 1 where id = ?", (radio,))
         writer.write(b"OK\n")
         self.say("%s is on line" % name)
-        self.cookie_keys[radio] = accounts.stretch(device["cookie"], device["callsign"])
+        if is_guest:
+            self.guests[radio] = device
+            self.cookie_keys[radio] = device["key"]
+            self.name_of[radio] = name
+        else:
+            self.cookie_keys[radio] = accounts.stretch(device["cookie"], device["callsign"])
+            self.name_of[radio] = device["callsign"]
         self.callsign_of[radio] = device["callsign"]
+        self.address_of[radio] = address
+        self.watching[radio] = []
+        self.proto_of[radio] = 1
+        self.firmware_told.discard(radio)
+        self.grids.pop(radio, None)
         # until its daemon says what its owner allows, it is taken to allow
         # everything, as a daemon from before there was a choice does
         self.set_allowed(radio, ALLOWED_OF_OLD)
         self.tell_listeners(radio, "online")
         if self.listeners.get(radio):
             self.start_stream(radio)
-        copying = asyncio.ensure_future(self.keep_a_copy(radio))
-        revoked = asyncio.ensure_future(self.until_revoked(
-            lambda: self.is_still_the_radio(device), writer.close))
+        if is_guest:
+            copying = asyncio.ensure_future(asyncio.sleep(0))
+            is_still_good = lambda: self.is_still_the_guest(device)
+            # a talkie added to an account while it was away is told at once
+            if not is_still_good():
+                writer.close()
+        else:
+            copying = asyncio.ensure_future(self.keep_a_copy(radio))
+            is_still_good = lambda: self.is_still_the_radio(device)
+        revoked = asyncio.ensure_future(self.until_revoked(is_still_good, writer.close))
         try:
             while True:
                 line = await self.read_line(reader, RADIO_QUIET_S)
@@ -567,20 +809,45 @@ class Remote:
                     if "streaming" in self.allowed.get(radio, ()):
                         self.take_decode(radio, line)
                 elif line.split(" ")[0] == "ALLOWS":
+                    self.take_versions(radio, line.split(" ")[1:])
                     self.set_allowed(radio, frozenset(line.split(" ")[1:]) & ALLOWED_WORDS)
-                else:
+                elif line.split(" ")[0] == "TEXT":
+                    self.take_text(radio, line, time.monotonic())
+                elif line.split(" ")[0] == "PRESENT":
+                    self.ask_present(radio, line)
+                elif line.split(" ")[0] == "WATCH":
+                    self.take_watch(radio, line)
+                elif not line:
                     break
+                else:
+                    self.refuse_unknown(radio, line, time.monotonic())
         finally:
             copying.cancel()
             revoked.cancel()
             if self.lines.get(radio) is writer:
                 del self.lines[radio]
+                self.text_tokens.pop(radio, None)
                 self.forget_stream(radio)
                 self.voip.close(radio)
                 self.tell_listeners(radio, "offline")
                 with self.store.open() as db:
                     db.execute("update radios set online = 0, last_seen = ? where id = ?",
                                (accounts.now(), radio))
+                if is_guest:
+                    self.guests.pop(radio, None)
+                    self.service.guest_seen(device["device"])
+                self.visible.discard(radio)
+                self.watching.pop(radio, None)
+                for each in [each for each in self.present_sent if each[0] == radio]:
+                    del self.present_sent[each]
+                self.present_due = {each for each in self.present_due if each[0] != radio}
+                self.unknown_told.pop(radio, None)
+                self.proto_of.pop(radio, None)
+                self.firmware_told.discard(radio)
+                self.grids.pop(radio, None)
+                self.address_of.pop(radio, None)
+                self.place_on_globe(radio)
+                self.tell_watchers(device["callsign"])
                 self.say("%s is off line" % name)
 
     # the radio's sound
@@ -858,18 +1125,20 @@ class Remote:
             used = self.usage
             voiced = self.voip.usage
             if not (used["came"] or used["turned away"] or used["heard"] or used["decodes"]
+                    or used["texts"]
                     or self.listening() or voiced["in"] or voiced["dropped"]):
                 continue
             self.say("usage, last %d min: radios on line %d, listening now %d, most at once %d, "
                      "came %d, turned away %d, packets from radios %d, to listeners %d, "
                      "kept from slow listeners %d, speech packets %d, FT8 messages kept %d, "
                      "working a radio now %d; VoIP: on %d, overs %d, packets in %d, "
-                     "relayed %d, dropped %d" % (
+                     "relayed %d, dropped %d; words of text %d" % (
                          USAGE_EVERY_S // 60, len(self.lines), self.listening(), used["most"],
                          used["came"], used["turned away"], used["heard"], used["sent"],
                          used["kept back"], used["spoken"], used["decodes"],
                          sum(self.sessions.values()), len(self.voip.streams),
-                         voiced["overs"], voiced["in"], voiced["out"], voiced["dropped"]))
+                         voiced["overs"], voiced["in"], voiced["out"], voiced["dropped"],
+                         used["texts"]))
             self.voip.usage = dict.fromkeys(voiced, 0)
             self.usage = dict.fromkeys(used, 0)
             self.usage["most"] = self.listening()
@@ -981,17 +1250,200 @@ class Remote:
         the radio, for the globe to show it grey when it is not; and when
         streaming stops, those listening who are not its owner are told so
         and let go"""
+        if self.is_guest(radio):
+            # a guest's sound is not streamed, its FT8 not kept
+            allowed = allowed - {"streaming"}
         self.allowed[radio] = allowed
+        if "text" in allowed:
+            self.tell_radio(radio, "TIME %d" % int(time.time()))
         with self.store.open() as db:
             db.execute("update radios set streaming = ? where id = ?",
                        (1 if "streaming" in allowed else 0, radio))
         self.allow_voip(radio, "voip" in allowed)
+        self.voip.allow(radio, allowed)
+        self.set_visible(radio, "visible" in allowed or self.proto_of.get(radio, 1) < 2)
         if "streaming" in allowed:
             return
         for listener in list(self.listeners.get(radio, ())):
             if listener not in self.owners_listening:
                 listener.write(self.text_message("closed"))
                 listener.close()
+
+    def take_versions(self, radio, words):
+        """the protocol a radio speaks and its firmware, from ALLOWS,
+        proto=2 fw=1796236975: the protocol is kept, 1 if it is not said,
+        and both are said once a connection"""
+        proto, firmware = 1, "-"
+        for word in words:
+            if ALLOWS_PROTO.match(word):
+                proto = int(word[len("proto="):])
+            elif ALLOWS_FIRMWARE.match(word):
+                firmware = word[len("fw="):]
+        was = self.speaks(radio)
+        self.proto_of[radio] = proto
+        if was < 2 <= self.speaks(radio):
+            for room in self.rooms_of(radio):
+                self.push_present(radio, room)
+        if radio not in self.firmware_told:
+            self.firmware_told.add(radio)
+            self.say("%s firmware %s, protocol %d" % (
+                self.name_of.get(radio, radio), firmware, proto))
+
+    def speaks(self, radio):
+        """the protocol this end speaks with a radio: the lower of the two"""
+        return min(PROTOCOL_VERSION, self.proto_of.get(radio, 1))
+
+    def refuse_unknown(self, radio, line, now):
+        """a line this end does not know is answered, ERROR UNKNOWN and its
+        first word, and the line is kept: the talkies of 5 December 2026,
+        sending WATCH to a service that did not yet know it, were let go
+        every few seconds when an unknown line closed it. Answered once a
+        second at most, so that it cannot be made to flood"""
+        told = self.unknown_told.get(radio)
+        if told is not None and now - told < UNKNOWN_EVERY_S:
+            return
+        self.unknown_told[radio] = now
+        self.tell_radio(radio, "ERROR UNKNOWN %s" % line.split(" ")[0][:40])
+
+    # seen, and who is there
+
+    def set_visible(self, radio, is_visible):
+        """a radio made visible, or not: the globe has it or loses it, and
+        those watching its callsign are told"""
+        if (radio in self.visible) == is_visible:
+            return
+        if is_visible:
+            self.visible.add(radio)
+        else:
+            self.visible.discard(radio)
+        self.place_on_globe(radio)
+        self.tell_watchers(self.callsign_of.get(radio, ""))
+        for room in self.rooms_of(radio):
+            self.room_changed(room)
+
+    def whereabouts(self, radio):
+        """where a visible radio is put on the globe: (latitude, longitude,
+        the place's name), by the grid it said, its square's middle, or by
+        the town of its address; None if neither says"""
+        square = accounts.square_of(self.grids.get(radio, ""))
+        if square is not None:
+            return round(square["lat"], 1), round(square["lon"], 1), square["grid"]
+        return self.towns.where(self.address_of.get(radio, ""))
+
+    def place_on_globe(self, radio):
+        """the globe's row for a radio, written afresh: there while it is on
+        line and visible, gone when not. A visible radio that is nowhere is
+        counted, with no place"""
+        with self.store.open() as db:
+            db.execute("delete from globe where radio = ?", (radio,))
+            if radio not in self.visible or radio not in self.lines:
+                return
+            if not self.is_guest(radio) and self.proto_of.get(radio, 1) < 2:
+                return
+            where = self.whereabouts(radio)
+            if where is None:
+                db.execute("insert into globe (radio) values (?)", (radio,))
+            else:
+                db.execute("insert into globe (radio, lat, lon, place) values (?, ?, ?, ?)",
+                           (radio,) + tuple(where))
+
+    def is_online(self, callsign):
+        """a callsign is on line while a radio or a guest of it is, visible"""
+        return any(self.callsign_of.get(radio, "").upper() == callsign
+                   for radio in self.visible if radio in self.lines)
+
+    def tell_watchers(self, callsign):
+        """those watching a callsign are told when it comes on line or goes,
+        once each time"""
+        callsign = callsign.upper()
+        if not callsign:
+            return
+        is_online = self.is_online(callsign)
+        if is_online == self.online_told.get(callsign, False):
+            return
+        if is_online:
+            self.online_told[callsign] = True
+        else:
+            self.online_told.pop(callsign, None)
+        # a radio of protocol 1 that asked is answered, but sent nothing unasked
+        for watcher, watched in self.watching.items():
+            if callsign in watched and self.speaks(watcher) >= 2:
+                self.tell_radio(watcher, "ONLINE %s %d" % (callsign, is_online))
+
+    def take_watch(self, radio, line):
+        """WATCH <callsign> ...: those, in place of what was watched, each
+        answered at once with ONLINE <callsign> 1 or 0"""
+        found = WATCH_LINE.match(line)
+        if found is None:
+            self.tell_radio(radio, "ERROR WATCH expected: WATCH <callsign> ..., twenty at most")
+            return
+        watched = []
+        for word in found.group(1).split():
+            callsign = word.rstrip("?").upper()
+            if callsign not in watched:
+                watched.append(callsign)
+        self.watching[radio] = watched
+        for callsign in watched:
+            self.tell_radio(radio, "ONLINE %s %d" % (callsign, self.is_online(callsign)))
+
+    def present_line(self, room):
+        """PRESENT <kHz> and the visible radios in that room by their names,
+        and how many others are there"""
+        members = self.voip.channels.get(room, ())
+        named = sorted(member.name for member in members
+                       if member.radio in self.visible)[:PRESENT_NAMED_MOST]
+        line = " ".join(["PRESENT %d" % room] + named)
+        if len(members) > len(named):
+            line += " +%d" % (len(members) - len(named))
+        return line
+
+    def rooms_of(self, radio):
+        stream = self.voip.streams.get(self.voip.stream_of.get(radio))
+        return stream.rooms if stream is not None else frozenset()
+
+    def room_changed(self, room):
+        """who is in a room, or whether they are visible, has changed: each
+        radio in it is told"""
+        for member in list(self.voip.channels.get(room, ())):
+            self.push_present(member.radio, room)
+
+    def push_present(self, radio, room, is_asked=False):
+        """a room's PRESENT, to a radio of protocol 2 in it, or that asked:
+        now, or if one went in the last PRESENT_EVERY_S, once that second
+        is up, as the room is then"""
+        if self.speaks(radio) < 2 or (room not in self.rooms_of(radio) and not is_asked):
+            return
+        kept = (radio, room)
+        if kept in self.present_due:
+            return
+        now = time.monotonic()
+        sent = self.present_sent.get(kept)
+        if sent is None or now - sent >= PRESENT_EVERY_S:
+            self.send_present(radio, room, now)
+            return
+        self.present_due.add(kept)
+
+        def when_due():
+            if kept not in self.present_due:
+                return
+            self.present_due.discard(kept)
+            if radio in self.lines and (is_asked or room in self.rooms_of(radio)):
+                self.send_present(radio, room, time.monotonic())
+
+        asyncio.get_running_loop().call_later(PRESENT_EVERY_S - (now - sent), when_due)
+
+    def send_present(self, radio, room, now):
+        self.present_sent[(radio, room)] = now
+        self.tell_radio(radio, self.present_line(room))
+
+    def ask_present(self, radio, line):
+        """PRESENT <kHz> from a radio: nothing needs it, the rooms being
+        told unasked, and it is sent the room's as a change would be"""
+        found = PRESENT_LINE.match(line)
+        if found is None or not 1 <= int(found.group(1)) <= 999999:
+            self.tell_radio(radio, "ERROR PRESENT expected: PRESENT <kHz>")
+            return
+        self.push_present(radio, int(found.group(1)), True)
 
     # the repeater, voip.py
 
@@ -1008,9 +1460,46 @@ class Remote:
             return
         stream = secrets.token_bytes(voip.STREAM_ID_BYTES)
         nonce = secrets.token_hex(16)
-        self.voip.open(radio, stream, self.callsign_of[radio], self.cookie_keys[radio], nonce)
+        self.voip.open(radio, stream, self.callsign_of[radio], self.cookie_keys[radio], nonce,
+                       self.name_of[radio])
         self.say("radio %d is on VoIP" % radio)
         self.tell_radio(radio, "VOIP STREAM %s %s" % (stream.hex(), nonce))
+
+    # text, a word at a time
+
+    def take_text(self, radio, line, now):
+        """a word a radio sends, TEXT <callsign or kHz> <wpm> <word>: passed
+        to each radio that takes text and is that callsign, or is in that
+        room, but the one that sent it, as TEXT <from> <to> <wpm> <word>;
+        the sender is told how many it went to, TEXT SENT <n>. Nothing of
+        it is kept"""
+        found = TEXT_LINE.match(line)
+        if "text" not in self.allowed.get(radio, ()):
+            return
+        if found is None or not TEXT_WPM_LEAST <= int(found.group(2)) <= TEXT_WPM_MOST:
+            self.tell_radio(radio, "ERROR TEXT expected: TEXT <callsign or kHz> <wpm %d to %d> <word>"
+                            % (TEXT_WPM_LEAST, TEXT_WPM_MOST))
+            return
+        tokens, at = self.text_tokens.get(radio, (TEXT_BURST, now))
+        tokens = min(TEXT_BURST, tokens + (now - at) * TEXT_A_SECOND)
+        if tokens < 1:
+            self.text_tokens[radio] = (tokens, now)
+            self.tell_radio(radio, "ERROR TEXT too fast")
+            return
+        self.text_tokens[radio] = (tokens - 1, now)
+        to, wpm, word = found.groups()
+        if to.isdigit():
+            members = self.voip.channels.get(int(to), ())
+            them = {member.radio for member in members}
+        else:
+            them = {each for each, callsign in self.callsign_of.items()
+                    if callsign and callsign.upper() == to.upper()}
+        them = [each for each in them
+                if each != radio and "text" in self.allowed.get(each, ()) and each in self.lines]
+        for each in them:
+            self.tell_radio(each, "TEXT %s %s %s %s" % (self.name_of[radio], to, wpm, word))
+        self.usage["texts"] += 1
+        self.tell_radio(radio, "TEXT SENT %d" % len(them))
 
     def tell_radio(self, radio, text):
         line = self.lines.get(radio)
@@ -1074,13 +1563,18 @@ class Remote:
     def keep_the_grid(self, radio, said):
         """a grid locator of four or six characters is kept with the radio,
         written as it is by custom, MK97fk; none at all clears it; anything
-        else is let pass and what was kept stays"""
+        else is let pass and what was kept stays. A guest's is kept here,
+        while it is on line, for the globe, and never written down"""
         grid = said.strip().upper()
         if grid and not accounts.GRID_FORM.match(grid):
             return
-        with self.store.open() as db:
-            db.execute("update radios set grid = ? where id = ?",
-                       (grid[:4] + grid[4:].lower(), radio))
+        self.grids[radio] = grid
+        if not self.is_guest(radio):
+            with self.store.open() as db:
+                db.execute("update radios set grid = ? where id = ?",
+                           (grid[:4] + grid[4:].lower(), radio))
+        if radio in self.visible:
+            self.place_on_globe(radio)
 
     async def open_session(self, radio):
         """a connection to the radio program of a radio that is on line, by
@@ -1233,8 +1727,10 @@ class Remote:
 
         class Sound(asyncio.DatagramProtocol):
             def datagram_received(self, data, address):
-                if len(data) == voip.PACKET_BYTES:
+                if len(data) in voip.CODEC_OF_LENGTH:
                     remote.voip.take(data, address, time.monotonic())
+                elif len(data) == voip.RECEIPT_BYTES:
+                    remote.voip.take_receipt(data, address, time.monotonic())
                 else:
                     remote.take_packet(data, address)
 

@@ -76,6 +76,16 @@ class IpPlacesTest(unittest.TestCase):
         os.utime(self.path, (1, 1))
         self.assertEqual(places.where("49.205.0.1"), "IO91")
 
+    def test_an_address_has_the_town_of_its_range_for_the_wbitx_globe(self):
+        ip_places.build_file(self.source, self.path)
+        towns = ip_places.Towns(ip_places.towns_path(self.path))
+        self.assertEqual(towns.where("49.204.3.9"), (17.4, 78.5, "Hyderabad, IN"))
+        self.assertEqual(towns.where("49.204.200.1"), (17.4, 78.5, "Secunderabad, IN"))
+        self.assertEqual(towns.where("1.0.0.77"), (-27.5, 153.0, "South Brisbane, AU"))
+        for nowhere in ("0.1.2.3", "0.255.255.255", "2001:200::1", "not an address"):
+            self.assertIsNone(towns.where(nowhere), nowhere)
+        self.assertIsNone(ip_places.Towns(self.path + ".none").where("49.204.3.9"))
+
 
 if __name__ == "__main__":
     unittest.main()

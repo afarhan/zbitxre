@@ -33,7 +33,8 @@
 // Then the window connects to the service and, before anything of the
 // radio's, there are a few lines between the two:
 //
-//     CHALLENGE ...                the service
+//     CHALLENGE ... 2              the service, and its protocol's number,
+//                                  which is not part of what is signed
 //     AUTH client vu2ese-home ...  the window, with a proof made with the
 //                                  account's password
 //     WELCOME vu2ese-home ...      the service, with a proof of its own,
@@ -2342,6 +2343,7 @@ static void answer_the_challenge(const char *challenge) {
 	uint8_t random_bytes[NONCE_BYTES];
 	char text[LINE_MAX_LENGTH * 2];
 	char proof[SHA256_HEX_ROOM];
+	size_t length;
 	int i;
 
 	if (getrandom(random_bytes, sizeof(random_bytes), 0) != sizeof(random_bytes)) {
@@ -2350,8 +2352,10 @@ static void answer_the_challenge(const char *challenge) {
 	}
 	for (i = 0; i < NONCE_BYTES; i++)
 		snprintf(through_nonce + 2 * i, 3, "%02x", random_bytes[i]);
-	snprintf(through_challenge, sizeof(through_challenge), "%.*s",
-		(int)sizeof(through_challenge) - 1, challenge);
+	length = strcspn(challenge, " ");
+	if (length > sizeof(through_challenge) - 1)
+		length = sizeof(through_challenge) - 1;
+	snprintf(through_challenge, sizeof(through_challenge), "%.*s", (int)length, challenge);
 	snprintf(text, sizeof(text), "zbitx-auth-1 client %.40s %s %s", through_wanted,
 		through_challenge, through_nonce);
 	hmac_sha256_hex(through_key, text, proof);
