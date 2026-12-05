@@ -274,6 +274,24 @@ class AccountsTest(unittest.TestCase):
                                                    "code": code})
             self.assertIn(said, text)
         self.assertIn("&hellip;xyza", text)
+        # Remove asks first, then takes it off; another's radio is not removed
+        second = self.service.radio_called("vu2ese-1")
+        _, page = browser.get("/manage/")
+        guard = browser.hidden(page, "guard")
+        _, text = browser.post("/manage/remove", {"guard": guard, "radio": str(second["id"])})
+        self.assertIn("Remove VU2ESE-1?", text)
+        self.assertIsNotNone(self.service.radio_called("vu2ese-1"))
+        _, text = browser.post("/manage/remove", {"guard": guard, "radio": str(second["id"]),
+                                                  "sure": "yes"})
+        self.assertIn("VU2ESE-1 is removed.", text)
+        self.assertNotIn("&hellip;xyza", text)
+        self.assertIsNone(self.service.radio_called("vu2ese-1"))
+        _, text = browser.post("/manage/remove", {"guard": "wrong", "radio": str(radio["id"]),
+                                                  "sure": "yes"})
+        self.assertIn("did not come from this site", text)
+        _, text = browser.post("/manage/remove", {"guard": guard, "radio": "999999",
+                                                  "sure": "yes"})
+        self.assertIn("not on this account", text)
         _, page = browser.get("/manage/")
         _, text = browser.post("/manage/add", {"guard": "wrong", "code": "bcde-fghj-kmnp"})
         self.assertIn("did not come from this site", text)

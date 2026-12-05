@@ -1575,6 +1575,7 @@ nav a { color: var(--ink); text-decoration: none; font-size: 15px; }
 .who form { display: inline; }
 .who button { margin: 0 0 0 0.6em; padding: 0.2em 0.8em; font-size: 14px; }
 .who a { margin-left: 1em; }
+button.quiet { padding: 0.2em 0.8em; font-size: 14px; }
 .choice { font-size: 17px; }
 h1 { font-size: 1.8rem; line-height: 1.2; margin: 1.6rem 0 0.6rem; }
 h2 { font-size: 1.25rem; margin: 2rem 0 0.6rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
@@ -3355,13 +3356,19 @@ class Handler(BaseHTTPRequestHandler):
             state = "<span class=\"on\">on line</span>"
             if not radio["online"]:
                 state = "last seen %s" % when(radio["last_seen"])
-            rows += ("<tr><td>%s</td><td>%s</td><td class=\"code\">&hellip;%s</td></tr>"
+            # Remove, the author's of 2026-12-05; asked again before it is done
+            rows += ("<tr><td>%s</td><td>%s</td><td class=\"code\">&hellip;%s</td>"
+                     "<td><form method=\"post\" action=\"/manage/remove\">"
+                     "<input type=\"hidden\" name=\"guard\" value=\"%s\">"
+                     "<input type=\"hidden\" name=\"radio\" value=\"%d\">"
+                     "<button class=\"quiet\">Remove</button></form></td></tr>"
                      % (html.escape(shown_name(account["callsign"], radio["suffix"])), state,
-                        html.escape(radio["cookie"][-SECRET_GROUP:])))
+                        html.escape(radio["cookie"][-SECRET_GROUP:]),
+                        self.form_guard(self.session_secret()), radio["id"]))
         if not rows:
-            rows = "<tr><td colspan=\"3\">None yet.</td></tr>"
+            rows = "<tr><td colspan=\"4\">None yet.</td></tr>"
         body = ("<h1>Your wBitx</h1>%s"
-                "<table><tr><th>Name</th><th>State</th><th>Code</th></tr>%s</table>"
+                "<table><tr><th>Name</th><th>State</th><th>Code</th><th></th></tr>%s</table>"
                 "<h2>Add another</h2>"
                 "<form method=\"post\" action=\"/manage/add\">"
                 "<input type=\"hidden\" name=\"guard\" value=\"%s\">"
@@ -3372,6 +3379,31 @@ class Handler(BaseHTTPRequestHandler):
                 "<button>Add</button></form>"
                 % (said(told, is_wrong), rows, self.form_guard(self.session_secret())))
         self.send(200, self.manage_page(account["callsign"], body))
+
+    def manage_remove(self, account, form):
+        """Remove: first asked, then done. A wBitx removed signs in as a guest
+        again (remote.py closes its line), its callsign no longer its own"""
+        radio = next((each for each in self.service.radios(account["id"])
+                      if str(each["id"]) == form.get("radio", "")), None)
+        if radio is None:
+            self.manage_home(account, "That wBitx is not on this account.", True)
+            return
+        name = shown_name(account["callsign"], radio["suffix"])
+        if form.get("sure", "") != "yes":
+            guard = self.form_guard(self.session_secret())
+            self.send(200, self.manage_page("Remove", "<h1>Remove %s?</h1>"
+                "<p>It is taken off your account. It still talks, as a guest, and its "
+                "callsign is no longer kept for it. Its code adds it again.</p>"
+                "<form method=\"post\" action=\"/manage/remove\">"
+                "<input type=\"hidden\" name=\"guard\" value=\"%s\">"
+                "<input type=\"hidden\" name=\"radio\" value=\"%d\">"
+                "<input type=\"hidden\" name=\"sure\" value=\"yes\">"
+                "<button>Remove it</button></form>"
+                "<p><a href=\"/manage/\">Keep it</a></p>"
+                % (html.escape(name), guard, radio["id"])))
+            return
+        self.service.radio_remove(account, radio["id"])
+        self.manage_home(account, "%s is removed." % name)
 
     def manage_signin(self, told="", is_wrong=False, callsign=""):
         self.send(200, self.manage_page("Sign in", "<h1>Sign in</h1>" + said(told, is_wrong)
@@ -3534,6 +3566,8 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/manage/add":
             ok, told = self.service.wbitx_add(account, form.get("code", ""))
             self.manage_home(account, told, not ok)
+        elif url.path == "/manage/remove":
+            self.manage_remove(account, form)
         else:
             self.send(404, self.manage_page("Not found", "<p>There is no such page.</p>"))
 
