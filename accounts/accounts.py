@@ -3326,7 +3326,7 @@ class Handler(BaseHTTPRequestHandler):
                     "class=\"code\" value=\"%s\" maxlength=\"20\" autocomplete=\"off\" "
                     "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" "
                     "placeholder=\"abcd-jklm-wxyz\" required></label>"
-                    "<p class=\"small\">On the wBitx: Settings, Device key.</p>"
+                    "<p class=\"small\">On the wBitx: Settings, Register.</p>"
                     "<label>Your email address <input type=\"email\" name=\"email\" "
                     "value=\"%s\" autocomplete=\"email\" required></label>"
                     "<label>Callsign <input type=\"text\" name=\"callsign\" value=\"%s\" "
@@ -3361,7 +3361,7 @@ class Handler(BaseHTTPRequestHandler):
                 "<label>The code of the wBitx <input type=\"text\" name=\"code\" class=\"code\" "
                 "maxlength=\"20\" autocomplete=\"off\" autocapitalize=\"none\" "
                 "autocorrect=\"off\" spellcheck=\"false\" placeholder=\"abcd-jklm-wxyz\" "
-                "required></label><p class=\"small\">On the wBitx: Settings, Device key.</p>"
+                "required></label><p class=\"small\">On the wBitx: Settings, Register.</p>"
                 "<button>Add</button></form>"
                 % (said(told, is_wrong), rows, self.form_guard(self.session_secret())))
         self.send(200, self.manage_page(account["callsign"], body))
