@@ -681,6 +681,24 @@ class AccountsTest(unittest.TestCase):
                                                       "password": PASSWORD})
         self.assertIn("is wrong", text)
 
+    def test_forgot_at_wbitx_net_mails_a_wbitx_net_link(self):
+        self.make_account()
+        fresh = WbitxBrowser(self.port)
+        _, text = fresh.get("/manage/signin")
+        self.assertIn('href="/manage/forgot"', text)
+        _, text = fresh.post("/manage/forgot", {"callsign": "VU2ESE"})
+        self.assertIn("If that callsign has an account", text)
+        body = self.mail.sent[-1][2]
+        self.assertIn("https://wbitx.net/manage/password?t=", body)
+        self.assertIn("at wbitx.net", body)
+        self.assertNotIn("sbitx", body)
+        new = "another long password"
+        fresh.post("/manage/password", {"t": self.mail.last_link(), "password": new,
+                                        "again": new})
+        _, text = WbitxBrowser(self.port).post("/manage/signin",
+                                               {"callsign": "VU2ESE", "password": new})
+        self.assertIn("Signed in as", text)
+
     def test_forgot_says_the_same_for_no_account_and_mails_nothing(self):
         _, text = self.browser.post("/forgot", {"callsign": "VU2NOBODY"})
         self.assertIn("If that callsign has an account", text)

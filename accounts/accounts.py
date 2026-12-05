@@ -2146,9 +2146,10 @@ class Service:
         with self.store.open() as db:
             db.execute("delete from sessions where hash = ?", (digest(secret),))
 
-    def forgot(self, callsign_typed, address):
+    def forgot(self, callsign_typed, address, site=None):
         """a link is mailed if there is such an account; the user is told the
-        same either way"""
+        same either way. The link is to site's /password: my.sbitx.net's, or
+        wbitx.net/manage's when asked there"""
         callsign = callsign_typed.strip().upper()
         with self.store.open() as db:
             if tried_too_often(db, "mail " + address, MAILS_AN_ADDRESS):
@@ -2158,7 +2159,7 @@ class Service:
                 "select * from accounts where callsign = ? and status = 'active'",
                 (callsign,)).fetchone()
             if account is not None:
-                self.mail_link(db, account, "reset")
+                self.mail_link(db, account, "reset", site=site)
 
     # radios
 
@@ -3383,9 +3384,23 @@ class Handler(BaseHTTPRequestHandler):
             "<label class=\"tick\"><input type=\"checkbox\" name=\"remember\"> Remember me on "
             "this device, for a month</label>"
             "<button>Sign in</button></form>"
-            "<p><a href=\"%s/forgot\">Forgot the password?</a> &middot; "
+            "<p><a href=\"/manage/forgot\">Forgot the password?</a> &middot; "
             "<a href=\"/manage/#register\">New user? Register</a></p>"
-            % (html.escape(callsign), self.service.settings.base_url)))
+            % html.escape(callsign)))
+
+    def manage_forgot(self, told=""):
+        """Forgot the password, on wbitx.net: the link mailed is to
+        wbitx.net/manage/password, and says wbitx.net (the author's, 2026-12-05:
+        it said my.sbitx.net)"""
+        self.send(200, self.manage_page("Forgot the password", said(told)
+            + "<h1>Forgot the password</h1>"
+            "<p>Type your callsign. A link to choose a new password is mailed to the "
+            "address it was registered with.</p>"
+            "<form method=\"post\" action=\"/manage/forgot\">"
+            "<label>Callsign <input type=\"text\" name=\"callsign\" maxlength=\"20\" "
+            "autocapitalize=\"characters\" autocomplete=\"username\" required></label>"
+            "<button>Mail the link</button></form>"
+            "<p><a href=\"/manage/signin\">Sign in</a></p>"))
 
     def manage_password(self, secret, told="", is_wrong=False):
         """the link mailed by /manage/register: a password chosen, and the
@@ -3450,6 +3465,8 @@ class Handler(BaseHTTPRequestHandler):
             self.manage_signin()
         elif url.path == "/manage/password":
             self.manage_password(query.get("t", [""])[0])
+        elif url.path == "/manage/forgot":
+            self.manage_forgot()
         else:
             self.send(404, self.manage_page("Not found", "<p>There is no such page.</p>"))
 
@@ -3491,6 +3508,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 where = "/manage/?key=in-use" if told else "/manage/"
                 self.redirect(where, [self.session_cookie(secret)])
+        elif url.path == "/manage/forgot":
+            self.service.forgot(form.get("callsign", ""), self.address(),
+                                self.service.settings.wbitx_url + "/manage")
+            self.manage_forgot("If that callsign has an account, a link has been mailed to "
+                               "its address.")
         elif url.path == "/manage/signin":
             is_remembered = form.get("remember", "") == "on"
             secret, told = self.service.sign_in(form.get("callsign", ""),
