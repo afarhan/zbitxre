@@ -91,9 +91,11 @@ in as a radio from then on.
 SEEN, AND WHO IS THERE
 
 The author's design of 5 December 2026, for the wBitx. A radio is
-visible only while the last ALLOWS it sent had "visible" among its words;
-the sBitx, the zBitx and the wBitxs of before never send it, so they never
-are, and one that has sent it is a wBitx of now. Being visible is what
+visible unless it has said otherwise (the author's, later on 5 December
+2026: everybody is seen, unless they turn it off). A radio of protocol 2
+says it in each ALLOWS, "visible" among its words or not; the sBitx, the
+zBitx and the wBitxs of before, of protocol 1, never say, and are visible.
+The globe is of wBitxs alone: guests, and radios of protocol 2. Being visible is what
 the two lines below tell of, and what puts it on the globe at
 wbitx.net/globe/:
 
@@ -1219,7 +1221,7 @@ class Remote:
                        (1 if "streaming" in allowed else 0, radio))
         self.allow_voip(radio, "voip" in allowed)
         self.voip.allow(radio, allowed)
-        self.set_visible(radio, "visible" in allowed)
+        self.set_visible(radio, "visible" in allowed or self.proto_of.get(radio, 1) < 2)
         if "streaming" in allowed:
             return
         for listener in list(self.listeners.get(radio, ())):
@@ -1295,6 +1297,8 @@ class Remote:
         with self.store.open() as db:
             db.execute("delete from globe where radio = ?", (radio,))
             if radio not in self.visible or radio not in self.lines:
+                return
+            if not self.is_guest(radio) and self.proto_of.get(radio, 1) < 2:
                 return
             where = self.whereabouts(radio)
             if where is None:

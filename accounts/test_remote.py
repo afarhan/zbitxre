@@ -1644,13 +1644,16 @@ class GuestTest(unittest.TestCase):
         number = -self.service.guest(guest.device)["id"]
         old = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
         self.allows(old, "voip text")
-        self.allows(guest, "voip text visible")
+        # one of protocol 1 never says, and is seen, but is no wBitx of now
+        # for the globe
+        self.assertEqual(len(self.remote.visible), 2)
+        self.allows(guest, "voip text visible proto=2")
         self.assertIn(number, self.remote.visible)
         self.assertEqual(self.service.globe_places()["total"], 1)
-        self.allows(guest, "voip text")
+        self.allows(guest, "voip text proto=2")
         self.assertNotIn(number, self.remote.visible)
         self.assertEqual(self.service.globe_places(), {"total": 0, "places": []})
-        self.allows(guest, "voip text visible")
+        self.allows(guest, "voip text visible proto=2")
         self.assertEqual(self.service.globe_places()["total"], 1)
         guest.close()
         self.wait_for(lambda: self.service.globe_places()["total"] == 0,
@@ -1711,14 +1714,13 @@ class GuestTest(unittest.TestCase):
         watcher.say("WATCH vu2ese? VU3XYZ VU2ESE")
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU3XYZ 0")
-        # a guest of that callsign, on line but not visible, is not on line
+        # a guest of that callsign is seen as it comes, protocol 1 saying
+        # nothing; then as its ALLOWS says
         watched = self.guest("bcde-fghj-kmnp", "VU2ESE")
-        self.allows(watched, "voip text")
-        self.allows(watched, "voip text visible")
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 1")
-        self.allows(watched, "voip text")
+        self.allows(watched, "voip text proto=2")
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
-        self.allows(watched, "voip text visible")
+        self.allows(watched, "voip text visible proto=2")
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 1")
         watched.close()
         self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
@@ -1748,7 +1750,7 @@ class GuestTest(unittest.TestCase):
         gridded = self.guest("cdef-ghjk-mnpq", "RAVI")
         gridded.say("GRID FN31pr")
         self.allows(gridded, "voip text visible")
-        self.allows(self.guest("defg-hjkm-npqr"), "voip text")
+        self.allows(self.guest("defg-hjkm-npqr"), "voip text proto=2")
         self.allows(self.radio_of("VU3XYZ", "pqrs-tuvw-xyza"), "voip text")
         found = self.service.globe_places()
         self.assertEqual(found, {"total": 3, "places": [

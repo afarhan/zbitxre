@@ -874,11 +874,13 @@ comes back as ANON.
 ## Seen, and who is there
 
 The author's design of 5 December 2026, for the wBitx. A radio, or a
-guest, is **visible** only while the last `ALLOWS` it sent has `visible`
-among its words, `ALLOWS voip text gsm visible`; the sBitx, the zBitx and
-the wBitxs of before never send it, and so never are. Being visible is
-what the lines below tell of, and what puts a wBitx on the
-globe at `https://wbitx.net/globe/`.
+guest, is **visible** unless it says otherwise. A radio of protocol 2
+says it in each `ALLOWS`: `visible` among its words, `ALLOWS voip text gsm
+visible proto=2`, or not, when its owner turned it off. The sBitx, the
+zBitx and the wBitxs of before, of protocol 1, never say, and are visible.
+Being visible is what the lines below tell of. The globe at
+`https://wbitx.net/globe/` is of wBitxs alone: guests, and visible radios
+of protocol 2.
 
 **Who is in a room.** The author's change of the same day: it is told, not
 asked. To a radio of protocol 2, below, the service sends, unasked, a line
