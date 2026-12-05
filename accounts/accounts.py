@@ -1574,6 +1574,8 @@ nav a { color: var(--ink); text-decoration: none; font-size: 15px; }
 .who { font-size: 15px; color: var(--muted); }
 .who form { display: inline; }
 .who button { margin: 0 0 0 0.6em; padding: 0.2em 0.8em; font-size: 14px; }
+.who a { margin-left: 1em; }
+.choice { font-size: 17px; }
 h1 { font-size: 1.8rem; line-height: 1.2; margin: 1.6rem 0 0.6rem; }
 h2 { font-size: 1.25rem; margin: 2rem 0 0.6rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 label { display: block; margin-top: 1em; }
@@ -2626,7 +2628,10 @@ def page(title, body, account=None, guard=None, look_again_s=0):
 def wbitx_page(title, body, account=None, guard=None, is_whole_title=False):
     """a page of wbitx.net/manage and /globe: its own look and header, the
     wBitx's site, Manage and the globe, and who is signed in"""
-    right = ""
+    # signed out, Sign in and New user in the header on every page (the
+    # author's, 2026-12-05: they were missing)
+    right = ("<span class=\"who\"><a href=\"/manage/signin\">Sign in</a>"
+             "<a href=\"/manage/#register\">New user</a></span>")
     if account is not None:
         right = ("<span class=\"who\">Signed in as <strong>%s</strong>"
                  "<form method=\"post\" action=\"/manage/signout\">"
@@ -3314,7 +3319,9 @@ class Handler(BaseHTTPRequestHandler):
             body = ("<h1>Manage your wBitx</h1>%s"
                     "<p>Your wBitx is on the air as soon as it is on WiFi. Register it to "
                     "keep its callsign yours: nobody else can use it then.</p>"
-                    "<h2>Register</h2>"
+                    "<p class=\"choice\"><strong>Registered already?</strong> "
+                    "<a href=\"/manage/signin\">Sign in</a></p>"
+                    "<h2 id=\"register\">New user: register</h2>"
                     "<form method=\"post\" action=\"/manage/register\" data-pow-bits=\"%d\">"
                     "<input type=\"hidden\" name=\"pow_challenge\" value=\"%s\">"
                     "<input type=\"hidden\" name=\"pow_signature\" value=\"%s\">"
@@ -3336,7 +3343,6 @@ class Handler(BaseHTTPRequestHandler):
                     "<button>Register</button></form>"
                     "<p>We mail a link to the address. Open it and choose a password: the "
                     "callsign is yours then, and your wBitx signs in with it.</p>"
-                    "<p>Registered already? <a href=\"/manage/signin\">Sign in</a></p>"
                     "<script src=\"/manage/pow.js\"></script>"
                     % (said(told, is_wrong), self.service.settings.pow_bits, challenge,
                        signature, html.escape(code), html.escape(email),
@@ -3378,7 +3384,7 @@ class Handler(BaseHTTPRequestHandler):
             "this device, for a month</label>"
             "<button>Sign in</button></form>"
             "<p><a href=\"%s/forgot\">Forgot the password?</a> &middot; "
-            "<a href=\"/manage/\">Register</a></p>"
+            "<a href=\"/manage/#register\">New user? Register</a></p>"
             % (html.escape(callsign), self.service.settings.base_url)))
 
     def manage_password(self, secret, told="", is_wrong=False):
