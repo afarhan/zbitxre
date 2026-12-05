@@ -249,7 +249,7 @@ what it would.
 The service speaks first, with a challenge: 32 hex digits it has never used
 before.
 
-    CHALLENGE 5f1c0a...                             the service
+    CHALLENGE 5f1c0a... 2                           the service
     AUTH radio VU2ESE <nonce> <proof>               a radio's daemon, or
     AUTH client vu2ese-home <nonce> <proof>         a client
     WELCOME vu2ese-home <proof>                     the service
@@ -269,6 +269,9 @@ name it was given on the website. The service tries the cookie of each of that
 callsign's radios, five at most, and the one that made the proof is the radio;
 `WELCOME` says its name.
 
+The `2` after the challenge is the protocol's number, below; it is not part
+of what is signed.
+
 A wBitx with no account yet signs in as a guest, `AUTH guest`, by a key it
 makes of its cookie; "A wBitx as a guest", below, says how.
 
@@ -277,6 +280,25 @@ radio that has not been added at the website is refused in just this way, and
 goes on showing its cookie and asking, every quarter of a minute, until it is
 added. An address that sends a hundred wrong proofs in a quarter of an hour is
 turned away for the rest of it.
+
+## The protocol's number
+
+The author's of 5 December 2026: each end says the number of the protocol
+it speaks, and each uses the lower of the two. 1 is all that came before
+that day, and is what an end that says no number speaks. 2 adds the wBitx's
+guest, `visible`, `PRESENT`, `WATCH` and `ONLINE`, and a line the service
+does not know answered and not closed, all below.
+
+The service says its number after the challenge, `CHALLENGE <32 hex> 2`. A
+radio says its own, and its firmware's, among the words of `ALLOWS`:
+
+    ALLOWS voip text gsm visible proto=2 fw=1796236975
+
+The service notes the firmware once a connection. To a radio of 1 it says
+nothing unasked that 2 brings: `PRESENT` and `ONLINE` are pushed to radios
+of 2 alone, though a radio of 1 that sends `WATCH` is answered. A window
+of before that signs all after `CHALLENGE`, the number with it, is let in,
+and answered in the same words.
 
 ## Where it is asked for
 
@@ -831,8 +853,8 @@ stretched cookie. In speech packets, receipts, `VOIP BUSY` and `TEXT`, it is
 named by its name, `VU2ESE?` or `ANON-7F3A`; it is reached by a call or text
 to the callsign it claims, `VU2ESE`, as an account's radios are, and an ANON
 cannot be called. Nothing of it is streamed or kept: `streaming` is taken out
-of what it allows, its `GRID` is let pass, its settings are not copied, and
-no client joins it.
+of what it allows, its `GRID` is held in memory for the globe and not
+written down, its settings are not copied, and no client joins it.
 
 **Registered.** Its owner registers it at `https://wbitx.net/manage/` with
 the code its screen shows, which is its cookie, an email address, and a
@@ -848,6 +870,62 @@ and signs in with `AUTH radio` from then on. One that signs in so and is
 refused, removed or given a new cookie elsewhere, goes back to `AUTH guest`.
 A guest whose callsign has since become another's account is let go, and
 comes back as ANON.
+
+## Seen, and who is there
+
+The author's design of 5 December 2026, for the wBitx. A radio, or a
+guest, is **visible** only while the last `ALLOWS` it sent has `visible`
+among its words, `ALLOWS voip text gsm visible`; the sBitx, the zBitx and
+the wBitxs of before never send it, and so never are. Being visible is
+what the lines below tell of, and what puts a wBitx on the
+globe at `https://wbitx.net/globe/`.
+
+**Who is in a room.** The author's change of the same day: it is told, not
+asked. To a radio of protocol 2, below, the service sends, unasked, a line
+for each room it is in, its dial's and those it listens to (F1, F2, F3):
+the visible radios there, by the names they are shown by, sorted, thirty at
+most, and after them how many more are there that are not named. It is
+sent when the radio comes into the room, and again whenever who is there
+changes: one comes or goes, turns visible or not, or a guest's name
+changes. Within a second of the last for that room it waits out the second
+and sends the room as it is then. Once the radio leaves a room nothing
+more is sent of it.
+
+    PRESENT 27185 ANON-7F3A VU2ESE VU2ESE? +2       service
+    PRESENT 7074 ANON-7F3A                          service: itself alone
+    PRESENT 7074 +1                                 service: one, not visible
+
+A radio may still send `PRESENT <kHz>`; it is sent that room's line as a
+change would be, and nothing depends on it. One not of a room, 1 to
+999999, is answered `ERROR PRESENT expected: PRESENT <kHz>`.
+
+**Who is on line.** A radio names the callsigns it wants to know of,
+twenty at most, letters and figures, a `?` after one being let by; they
+take the place of those it named before, and `WATCH` alone names none.
+Each is answered at once, and again whenever it changes, for as long as
+the connection lasts:
+
+    WATCH VU2ESE VU3XYZ                             radio
+    ONLINE VU2ESE 1                                 service
+    ONLINE VU3XYZ 0                                 service
+
+A callsign is on line, 1, while a radio of that account, or a guest that
+claims it, is on line and visible; it goes to 0 when the last of them
+goes, or stops being visible.
+
+**The globe.** wbitx.net/globe/ shows how many wBitxs are visible now,
+and the towns they are in, each with how many: a talkie is placed by the
+grid it says, `GRID`, which a guest may send too and which is then kept
+in the service's memory alone, at its square's middle; or else by the town
+DB-IP gives for its address. The address is not kept, nor shown; no
+callsign is shown.
+
+**A line the service does not know**, from a radio or a guest on the
+connection it keeps, is answered with its first word and let pass, so that
+a talkie may say what a service of before has not yet learnt without
+being cut off; one answer a second at most:
+
+    ERROR UNKNOWN FROB                              service
 
 ## Not done yet
 

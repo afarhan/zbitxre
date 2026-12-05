@@ -353,6 +353,33 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(self.service.radio_called("vu2ese-home")["device"],
                          accounts.device_of(accounts.guest_key("pqrstuvwxyza")))
 
+    def test_the_wbitx_globe_shows_towns_and_how_many(self):
+        browser = WbitxBrowser(self.port)
+        status, text = browser.get("/globe/")
+        self.assertEqual(status, 200)
+        self.assertIn("<title>wBitx around the world</title>", text)
+        self.assertIn('<canvas id="globe">', text)
+        self.assertIn('<script src="/globe/globe.js">', text)
+        self.assertIn("db-ip.com", text)
+        self.assertEqual(browser.get("/globe/globe.js")[1], accounts.GLOBE_SCRIPT)
+        self.assertTrue(browser.get("/globe/land.json")[1].startswith("[[["))
+        self.assertEqual(json.loads(browser.get("/globe/places.json")[1]),
+                         {"total": 0, "places": []})
+        # remote.py's rows, one for each visible wBitx on line
+        with self.service.store.open() as db:
+            for radio, lat, lon, place in ((1, 17.4, 78.5, "Hyderabad, IN"),
+                                           (-2, 17.4, 78.5, "Hyderabad, IN"),
+                                           (-3, 41.5, -73.0, "FN31")):
+                db.execute("insert into globe (radio, lat, lon, place) values (?, ?, ?, ?)",
+                           (radio, lat, lon, place))
+            db.execute("insert into globe (radio) values (-4)")
+        self.assertEqual(json.loads(browser.get("/globe/places.json")[1]), {
+            "total": 4, "places": [
+                {"lat": 17.4, "lon": 78.5, "place": "Hyderabad, IN", "count": 2},
+                {"lat": 41.5, "lon": -73.0, "place": "FN31", "count": 1}]})
+        # it is wbitx.net's, not my.sbitx.net's
+        self.assertEqual(self.browser.get("/globe/")[0], 404)
+
     def test_customer_service_bars_a_guest(self):
         key = accounts.guest_key("abcdefghjkmn")
         device = accounts.device_of(key)

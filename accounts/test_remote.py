@@ -1377,6 +1377,12 @@ class GuestTest(unittest.TestCase):
         settings.decodes = os.path.join(self.folder, "decodes.db")
         settings.registration = "open"
         settings.pow_bits = 0
+        # where the talkies on this computer are said to be, by town
+        settings.ip_places = os.path.join(self.folder, "places.bin")
+        with open(settings.ip_places, "wb") as out, \
+                open(ip_places.towns_path(settings.ip_places), "wb") as towns:
+            ip_places.build(["127.0.0.0,127.255.255.255,AS,IN,Telangana,Hyderabad,17.385,78.4867"],
+                            out, towns)
         self.mail = Mail()
         self.loop = asyncio.new_event_loop()
         self.remote = remote.Remote(settings)
@@ -1395,10 +1401,14 @@ class GuestTest(unittest.TestCase):
         started.wait(5)
         self.port = self.tcp.sockets[0].getsockname()[1]
         self.guests = []
+        self.udp = []
+        self.streams = {}
 
     def tearDown(self):
         for guest in self.guests:
             guest.close()
+        for udp in self.udp:
+            udp.close()
 
         async def stop():
             self.tcp.close()
@@ -1579,6 +1589,260 @@ class GuestTest(unittest.TestCase):
         self.wait_for(lambda: number not in self.remote.lines, "the guest was not let go")
         self.wait_for(lambda: self.service.guest(named.device)["seen"] > 0,
                       "the guest was not seen as it went")
+
+    # seen, and who is there
+
+    def radio_of(self, callsign, cookie):
+        """an account's talkie, signed in as a radio"""
+        account = self.make_account(callsign, callsign.lower() + "@example.org")
+        ok, told = self.service.radio_add(account, "talkie", cookie)
+        self.assertTrue(ok, told)
+        talkie = Talkie(self.port, callsign, accounts.tidy_secret(cookie))
+        self.guests.append(talkie)
+        return talkie
+
+    def allows(self, talkie, words):
+        """what it allows, and a PING after it: once PONG is back, the
+        service has done all ALLOWS does"""
+        talkie.say("ALLOWS " + words)
+        talkie.say("PING")
+        talkie.read_until("PONG")
+
+    def into_room(self, talkie, hz=27185000, listening=0):
+        """into a room by VoIP's packet of kind 0, as the talkie does, and
+        listening to another if it is given"""
+        if talkie not in self.streams:
+            words = talkie.read_until("VOIP STREAM").split()
+            udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.udp.append(udp)
+            self.streams[talkie] = [udp, bytes.fromhex(words[2]), remote.voip.key_for(
+                "zbitx-voip-up-1", talkie.key, words[3]), 0]
+        kept = self.streams[talkie]
+        kept[3] += 1
+        sound = struct.pack(">I", listening) + bytes(remote.voip.SOUND_BYTES - 4)
+        kept[0].sendto(remote.voip.packet(kept[1], kept[2], remote.voip.KIND_TUNED, "", hz,
+                                          kept[3], sound), ("127.0.0.1", self.port))
+
+    def presents(self, talkie, seconds):
+        """the PRESENT lines a talkie is sent in a while: after it, a PING,
+        and what came before its PONG"""
+        time.sleep(seconds)
+        talkie.say("PING")
+        got = [line for line in talkie.passed if line.startswith("PRESENT")]
+        talkie.passed = [line for line in talkie.passed if not line.startswith("PRESENT")]
+        while True:
+            line = talkie.read()
+            if line == "PONG" or line == "":
+                return got
+            if line.startswith("PRESENT"):
+                got.append(line)
+            else:
+                talkie.passed.append(line)
+
+    def test_visible_is_what_the_last_allows_said(self):
+        guest = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        number = -self.service.guest(guest.device)["id"]
+        old = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        self.allows(old, "voip text")
+        self.allows(guest, "voip text visible")
+        self.assertIn(number, self.remote.visible)
+        self.assertEqual(self.service.globe_places()["total"], 1)
+        self.allows(guest, "voip text")
+        self.assertNotIn(number, self.remote.visible)
+        self.assertEqual(self.service.globe_places(), {"total": 0, "places": []})
+        self.allows(guest, "voip text visible")
+        self.assertEqual(self.service.globe_places()["total"], 1)
+        guest.close()
+        self.wait_for(lambda: self.service.globe_places()["total"] == 0,
+                      "a guest gone was left on the globe")
+        self.assertNotIn(number, self.remote.visible)
+
+    def test_present_is_sent_for_each_room_as_it_changes(self):
+        named = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        anon = self.guest("bcde-fghj-kmnp")
+        hidden = self.guest("cdef-ghjk-mnpq", "RAVI")
+        radio = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        self.allows(named, "voip text visible proto=2")
+        self.into_room(named)
+        # coming into the room, it is told who is there: itself
+        self.assertEqual(self.presents(named, 0.5), ["PRESENT 27185 VU2ESE?"])
+        for each, words in ((anon, "voip text visible proto=2"), (hidden, "voip text proto=2"),
+                            (radio, "voip text visible")):
+            self.allows(each, words)
+            self.into_room(each)
+        self.wait_for(lambda: len(self.remote.voip.channels.get(27185, ())) == 4,
+                      "the four did not come into the room")
+        # three coming within the second are told once, after it, as it is then
+        whole = "PRESENT 27185 %s VU2ESE? VU3XYZ +1" % anon.name
+        got = self.presents(named, remote.PRESENT_EVERY_S + 0.5)
+        self.assertEqual(got[-1], whole)
+        self.assertLessEqual(len(got), 2)
+        self.assertEqual(self.presents(anon, 1.5)[-1], whole)
+        # one turning visible is a change; a radio of protocol 1 is told nothing
+        self.allows(hidden, "voip text visible proto=2")
+        self.assertEqual(self.presents(named, remote.PRESENT_EVERY_S + 0.5)[-1],
+                         "PRESENT 27185 %s RAVI? VU2ESE? VU3XYZ" % anon.name)
+        self.assertEqual(self.presents(radio, 0.3), [])
+        self.assertFalse([line for line in radio.passed if line.startswith("PRESENT")])
+        # one listening to another room is told of both
+        self.into_room(anon, 7074000, 27185000)
+        latest = {line.split()[1]: line
+                  for line in self.presents(anon, remote.PRESENT_EVERY_S + 0.5)}
+        self.assertEqual(latest, {
+            "7074": "PRESENT 7074 %s" % anon.name,
+            "27185": "PRESENT 27185 %s RAVI? VU2ESE? VU3XYZ" % anon.name})
+        # one that leaves a room is told no more of it
+        self.into_room(named, 14200000)
+        self.presents(named, remote.PRESENT_EVERY_S + 0.5)
+        hidden.close()
+        got = self.presents(named, remote.PRESENT_EVERY_S + 0.5)
+        self.assertFalse([line for line in got if line.startswith("PRESENT 27185")], got)
+        # and asked, it is told
+        named.say("PRESENT 27185")
+        self.assertEqual(self.presents(named, remote.PRESENT_EVERY_S + 0.5)[-1:],
+                         ["PRESENT 27185 %s VU3XYZ" % anon.name])
+        named.say("PRESENT 0")
+        self.assertEqual(named.read_until("ERROR PRESENT"),
+                         "ERROR PRESENT expected: PRESENT <kHz>")
+
+    def test_watched_callsigns_are_told_on_line_and_off(self):
+        watcher = self.guest("abcd-efgh-jkmn")
+        self.allows(watcher, "voip text proto=2")
+        watcher.say("WATCH vu2ese? VU3XYZ VU2ESE")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU3XYZ 0")
+        # a guest of that callsign, on line but not visible, is not on line
+        watched = self.guest("bcde-fghj-kmnp", "VU2ESE")
+        self.allows(watched, "voip text")
+        self.allows(watched, "voip text visible")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 1")
+        self.allows(watched, "voip text")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
+        self.allows(watched, "voip text visible")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 1")
+        watched.close()
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
+        # an account's radio, visible, as it comes
+        radio = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        self.allows(radio, "voip text visible")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU3XYZ 1")
+        # asked again, the answer is now; WATCH alone watches none
+        watcher.say("WATCH VU3XYZ")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU3XYZ 1")
+        watcher.say("WATCH")
+        radio.close()
+        self.wait_for(lambda: not self.remote.is_online("VU3XYZ"), "the radio did not go")
+        watcher.say("PING")
+        self.assertEqual(watcher.read_until("PONG"), "PONG")
+        self.assertFalse([line for line in watcher.passed if line.startswith("ONLINE")])
+        watcher.say("WATCH " + " ".join("CALL%d" % n for n in range(21)))
+        self.assertTrue(watcher.read_until("ERROR WATCH").startswith("ERROR WATCH expected"))
+        # what is watched is forgotten as the line goes
+        number = -self.service.guest(watcher.device)["id"]
+        watcher.close()
+        self.wait_for(lambda: number not in self.remote.watching, "the list was kept")
+
+    def test_the_globe_has_the_visible_by_town_or_grid_and_no_others(self):
+        for cookie in ("abcd-efgh-jkmn", "bcde-fghj-kmnp"):
+            self.allows(self.guest(cookie), "voip text visible")
+        gridded = self.guest("cdef-ghjk-mnpq", "RAVI")
+        gridded.say("GRID FN31pr")
+        self.allows(gridded, "voip text visible")
+        self.allows(self.guest("defg-hjkm-npqr"), "voip text")
+        self.allows(self.radio_of("VU3XYZ", "pqrs-tuvw-xyza"), "voip text")
+        found = self.service.globe_places()
+        self.assertEqual(found, {"total": 3, "places": [
+            {"lat": 17.4, "lon": 78.5, "place": "Hyderabad, IN", "count": 2},
+            {"lat": 41.5, "lon": -73.0, "place": "FN31", "count": 1}]})
+        # a guest's grid is not written down
+        with self.service.store.open() as db:
+            self.assertEqual(db.execute("select count(*) from radios where grid != ''")
+                             .fetchone()[0], 0)
+            self.assertNotIn("127.0.0.1", repr(db.execute("select * from globe").fetchall()))
+        # nor is the globe kept across a start
+        remote.Remote(self.service.settings)
+        self.assertEqual(self.service.globe_places()["total"], 0)
+
+    def test_an_unknown_line_is_answered_and_the_line_kept(self):
+        guest = self.guest("abcd-efgh-jkmn")
+        radio = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        for each in (guest, radio):
+            each.say("FROB 1 2")
+            self.assertEqual(each.read_until("ERROR UNKNOWN"), "ERROR UNKNOWN FROB")
+            # no more than one answer a second, however many come
+            for _ in range(20):
+                each.say("FROB")
+            each.say("PING")
+            self.assertEqual(each.read_until("PONG"), "PONG")
+            self.assertFalse([line for line in each.passed if line.startswith("ERROR")])
+            time.sleep(remote.UNKNOWN_EVERY_S + 0.1)
+            each.say("NEWWORD")
+            self.assertEqual(each.read_until("ERROR UNKNOWN"), "ERROR UNKNOWN NEWWORD")
+            each.say("PING")
+            self.assertEqual(each.read_until("PONG"), "PONG")
+
+    # the protocol's number
+
+    def test_the_challenge_carries_the_protocols_number(self):
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        words = connection.makefile("r").readline().split()
+        connection.close()
+        self.assertEqual(words[0], "CHALLENGE")
+        self.assertRegex(words[1], r"^[0-9a-f]{32}$")
+        self.assertEqual(words[2:], [str(remote.PROTOCOL_VERSION)])
+        self.assertEqual(remote.PROTOCOL_VERSION, 2)
+
+    def test_a_window_that_signs_the_whole_line_is_let_in(self):
+        account = self.make_account("VU3XYZ", "xyz@example.org")
+        ok, told = self.service.radio_add(account, "home", "pqrs-tuvw-xyza")
+        self.assertTrue(ok, told)
+        key = accounts.client_key_of(PASSWORD, "VU3XYZ")
+        for signs_all in (False, True):
+            connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            file = connection.makefile("rw", newline="\n")
+            line = file.readline().strip()
+            # the window of before took all after the word for the challenge
+            challenge = line.partition(" ")[2] if signs_all else line.split()[1]
+            nonce = secrets.token_hex(16)
+            file.write("AUTH client vu3xyz-home %s %s\n" % (nonce, remote.proof(
+                key, "client", "vu3xyz-home", challenge, nonce)))
+            file.flush()
+            words = file.readline().split()
+            self.assertEqual(words[:2], ["WELCOME", "vu3xyz-home"])
+            self.assertEqual(words[2], remote.proof(key, "server", "vu3xyz-home", challenge,
+                                                    nonce))
+            connection.close()
+
+    def test_the_protocol_and_firmware_a_radio_says(self):
+        said = []
+        self.remote.say = said.append
+        guest = self.guest("abcd-efgh-jkmn")
+        number = -self.service.guest(guest.device)["id"]
+        self.assertEqual(self.remote.proto_of[number], 1)
+        self.allows(guest, "voip text visible proto=2 fw=1796236975")
+        self.assertEqual(self.remote.proto_of[number], 2)
+        self.assertEqual(self.remote.allowed[number], {"voip", "text", "visible"})
+        self.allows(guest, "voip text visible proto=2 fw=1796236975")
+        self.assertEqual([line for line in said if "firmware" in line],
+                         ["%s firmware 1796236975, protocol 2" % guest.name])
+        # a radio that does not say is of protocol 1
+        radio = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        self.allows(radio, "remote streaming voip")
+        self.assertIn("VU3XYZ firmware -, protocol 1", said)
+
+    def test_a_radio_of_protocol_1_is_answered_and_sent_nothing_unasked(self):
+        watcher = self.radio_of("VU3XYZ", "pqrs-tuvw-xyza")
+        self.allows(watcher, "voip text")
+        watcher.say("WATCH VU2ESE")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 0")
+        watched = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        self.allows(watched, "voip text visible proto=2")
+        self.assertTrue(self.remote.is_online("VU2ESE"))
+        watcher.say("PING")
+        self.assertEqual(watcher.read_until("PONG"), "PONG")
+        self.assertFalse([line for line in watcher.passed if line.startswith("ONLINE")])
+        watcher.say("WATCH VU2ESE")
+        self.assertEqual(watcher.read_until("ONLINE"), "ONLINE VU2ESE 1")
 
 
 if __name__ == "__main__":

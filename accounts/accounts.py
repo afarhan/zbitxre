@@ -450,6 +450,12 @@ create table if not exists guests (
     banned integer not null default 0
 );
 create index if not exists guests_callsign on guests(callsign);
+create table if not exists globe (
+    radio integer primary key,
+    lat real,
+    lon real,
+    place text not null default ''
+);
 create table if not exists tally (
     day text not null,
     what text not null,
@@ -1332,6 +1338,218 @@ div.oneline { display: flex; align-items: center; gap: 0.8em; font-size: 1.1em;
 """
 
 
+# wbitx.net/globe/'s script: map.js's globe, the same projection, turning
+# and nearing, and the same coastlines, with towns on it in place of
+# radios: a dot for each town that has wBitxs visible in it, larger for
+# more, and the town and how many said when it is touched or pointed at.
+# Nothing here is anyone's callsign, and there is nothing to listen to
+GLOBE_SCRIPT = """
+"use strict";
+(function () {
+  var canvas = document.getElementById("globe");
+  var pen = canvas.getContext("2d");
+  var total = document.getElementById("total");
+  var said = document.getElementById("said");
+  var land = [], places = [], chosen = null;
+  var lon0 = 20, lat0 = 20, zoom = 1, isPlaced = false;
+  var wide = 0, high = 0, radius = 0;
+  var RAD = Math.PI / 180;
+
+  function place(lon, lat) {
+    var dl = (lon - lon0) * RAD, p = lat * RAD, p0 = lat0 * RAD;
+    var x = Math.cos(p) * Math.sin(dl);
+    var y = Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(dl);
+    var front = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(dl);
+    if (front < 0) {
+      var far = Math.sqrt(x * x + y * y) || 1;
+      x /= far; y /= far;
+    }
+    return { x: wide / 2 + radius * x, y: high / 2 - radius * y, seen: front >= 0 };
+  }
+
+  function line(points) {
+    var seen = false, i, at;
+    for (i = 0; i < points.length; i++) {
+      points[i] = place(points[i][0], points[i][1]);
+      seen = seen || points[i].seen;
+    }
+    if (!seen) { return; }
+    for (i = 0; i < points.length; i++) {
+      at = points[i];
+      if (i === 0) { pen.moveTo(at.x, at.y); } else { pen.lineTo(at.x, at.y); }
+    }
+  }
+
+  function lineSeen(points) {
+    var down = false, i, at;
+    for (i = 0; i < points.length; i++) {
+      at = place(points[i][0], points[i][1]);
+      if (!at.seen) { down = false; continue; }
+      if (down) { pen.lineTo(at.x, at.y); } else { pen.moveTo(at.x, at.y); }
+      down = true;
+    }
+  }
+
+  function size(count) { return 4 + Math.min(10, 2 * Math.sqrt(count)); }
+
+  function draw() {
+    var scale = window.devicePixelRatio || 1, i, j, ring, at;
+    wide = canvas.clientWidth; high = canvas.clientHeight;
+    if (canvas.width !== wide * scale || canvas.height !== high * scale) {
+      canvas.width = wide * scale; canvas.height = high * scale;
+    }
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    radius = Math.min(wide, high) * 0.45 * zoom;
+    pen.clearRect(0, 0, wide, high);
+    var sea = pen.createRadialGradient(wide / 2 - radius * 0.3, high / 2 - radius * 0.3,
+      radius * 0.1, wide / 2, high / 2, radius);
+    sea.addColorStop(0, "#16354f"); sea.addColorStop(1, "#0a1a2a");
+    pen.beginPath(); pen.arc(wide / 2, high / 2, radius, 0, 2 * Math.PI);
+    pen.fillStyle = sea; pen.fill();
+    pen.save();
+    pen.beginPath(); pen.arc(wide / 2, high / 2, radius, 0, 2 * Math.PI); pen.clip();
+    pen.beginPath();
+    for (i = 0; i < land.length; i++) {
+      ring = [];
+      for (j = 0; j < land[i].length; j++) { ring.push(land[i][j]); }
+      line(ring);
+      pen.closePath();
+    }
+    pen.fillStyle = "#2c5a3a"; pen.fill();
+    pen.strokeStyle = "#3f7a50"; pen.lineWidth = 0.6; pen.stroke();
+    pen.strokeStyle = "rgba(255,255,255,0.07)"; pen.lineWidth = 0.5;
+    for (i = -150; i <= 180; i += 30) {
+      ring = []; for (j = -90; j <= 90; j += 5) { ring.push([i, j]); }
+      pen.beginPath(); lineSeen(ring); pen.stroke();
+    }
+    for (i = -60; i <= 60; i += 30) {
+      ring = []; for (j = -180; j <= 180; j += 5) { ring.push([j, i]); }
+      pen.beginPath(); lineSeen(ring); pen.stroke();
+    }
+    pen.restore();
+    for (i = 0; i < places.length; i++) {
+      at = places[i].at = place(places[i].lon, places[i].lat);
+      if (!at.seen) { continue; }
+      var isChosen = chosen && chosen.place === places[i].place;
+      pen.beginPath(); pen.arc(at.x, at.y, size(places[i].count) + 4, 0, 2 * Math.PI);
+      pen.fillStyle = isChosen ? "rgba(255,210,60,0.3)" : "rgba(92,192,212,0.3)"; pen.fill();
+      pen.beginPath(); pen.arc(at.x, at.y, size(places[i].count), 0, 2 * Math.PI);
+      pen.fillStyle = isChosen ? "#ffd23c" : "#5cc0d4"; pen.fill();
+    }
+  }
+
+  function placeAt(e) {
+    var box = canvas.getBoundingClientRect(), best = null, near = 20, i, d;
+    for (i = 0; i < places.length; i++) {
+      if (!places[i].at || !places[i].at.seen) { continue; }
+      d = Math.hypot(places[i].at.x - (e.clientX - box.left),
+        places[i].at.y - (e.clientY - box.top)) - size(places[i].count);
+      if (d < near) { near = d; best = places[i]; }
+    }
+    return best;
+  }
+
+  function tell(found) {
+    chosen = found;
+    said.textContent = found ? found.place + ": " + found.count
+      + (found.count === 1 ? " wBitx" : " wBitxs") : "Touch a dot to see the town.";
+    draw();
+  }
+
+  var fingers = {}, held = null, moved = 0, spread = 0;
+  function fingersApart() {
+    var ids = Object.keys(fingers);
+    if (ids.length < 2) { return 0; }
+    return Math.hypot(fingers[ids[0]].x - fingers[ids[1]].x,
+      fingers[ids[0]].y - fingers[ids[1]].y);
+  }
+  function setZoom(to) { zoom = Math.max(0.5, Math.min(8, to)); draw(); }
+  canvas.addEventListener("pointermove", function (e) {
+    if (e.pointerType === "mouse" && e.buttons === 0) {
+      var found = placeAt(e);
+      canvas.style.cursor = found ? "pointer" : "grab";
+      if (found !== chosen && found) { tell(found); }
+      return;
+    }
+    if (!fingers[e.pointerId]) { return; }
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var apart = fingersApart();
+    if (apart) {
+      if (spread > 10) { setZoom(zoom * apart / spread); }
+      spread = apart;
+      return;
+    }
+    if (!held) { return; }
+    var dx = e.clientX - held.x, dy = e.clientY - held.y;
+    moved += Math.abs(dx) + Math.abs(dy);
+    lon0 -= dx * 90 / radius; lat0 += dy * 90 / radius;
+    if (lon0 > 180) { lon0 -= 360; }
+    if (lon0 < -180) { lon0 += 360; }
+    lat0 = Math.max(-85, Math.min(85, lat0));
+    held = { x: e.clientX, y: e.clientY };
+    draw();
+  });
+  canvas.addEventListener("pointerdown", function (e) {
+    if (Object.keys(fingers).length === 0) { moved = 0; }
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    held = { x: e.clientX, y: e.clientY };
+    spread = fingersApart();
+    if (spread) { moved = 100; }
+    canvas.setPointerCapture(e.pointerId);
+  });
+  function lifted(e) {
+    var ids;
+    delete fingers[e.pointerId];
+    ids = Object.keys(fingers);
+    spread = 0;
+    held = ids.length === 1 ? { x: fingers[ids[0]].x, y: fingers[ids[0]].y } : null;
+    return ids.length === 0;
+  }
+  canvas.addEventListener("pointercancel", lifted);
+  canvas.addEventListener("lostpointercapture", lifted);
+  canvas.addEventListener("pointerup", function (e) {
+    if (!lifted(e) || moved > 6) { return; }
+    tell(placeAt(e));
+  });
+  canvas.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
+  window.addEventListener("resize", draw);
+
+  function get(path, then) {
+    var request = new XMLHttpRequest();
+    request.onload = function () {
+      if (request.status === 200) { then(JSON.parse(request.responseText)); }
+    };
+    request.open("GET", path);
+    request.send();
+  }
+
+  function askForPlaces() {
+    get("/globe/places.json", function (found) {
+      var i;
+      places = found.places;
+      total.textContent = found.total === 1 ? "1 wBitx visible now"
+        : found.total + " wBitxs visible now";
+      for (i = 0; chosen && i < places.length; i++) {
+        if (places[i].place === chosen.place) { chosen = places[i]; }
+      }
+      if (!isPlaced && places.length > 0) {
+        lon0 = places[0].lon; lat0 = places[0].lat; isPlaced = true;
+      }
+      tell(chosen);
+    });
+  }
+
+  get("/globe/land.json", function (rings) { land = rings; draw(); });
+  askForPlaces();
+  setInterval(askForPlaces, 30000);
+  draw();
+})();
+"""
+
+
 # wbitx.net/manage's own look, close to wbitx.net's: paper and ink, one
 # teal for links, system fonts, and dark when the device is
 WBITX_STYLE = """
@@ -1375,6 +1593,7 @@ td, th { text-align: left; padding: 0.5em 0.8em 0.5em 0; border-bottom: 1px soli
 .said, .wrong { padding: 0.6em 0.8em; background: var(--panel); }
 .said { border-left: 4px solid var(--good); }
 .wrong { border-left: 4px solid var(--bad); }
+canvas#globe { display: block; width: 100%; height: 70vh; touch-action: none; cursor: grab; }
 """
 
 
@@ -2042,6 +2261,17 @@ class Service:
                                 "and accounts.status = 'active'", (cookie,)).fetchone()
         return holder["callsign"] if holder else ""
 
+    def globe_places(self):
+        """for wbitx.net/globe/: how many wBitxs are visible now, and the
+        towns, or grid squares, they are in, each with how many. remote.py
+        keeps the table, a row for each, with its place and not its address"""
+        with self.store.open() as db:
+            total = db.execute("select count(*) from globe").fetchone()[0]
+            rows = db.execute("select place, lat, lon, count(*) from globe where place != '' "
+                              "group by place, lat, lon order by count(*) desc, place").fetchall()
+        return {"total": total, "places": [{"lat": row[1], "lon": row[2], "place": row[0],
+                                            "count": row[3]} for row in rows]}
+
     # a wBitx as a guest, for remote.py, and registered at wbitx.net/manage
 
     def guest(self, device):
@@ -2386,9 +2616,9 @@ def page(title, body, account=None, guard=None, look_again_s=0):
             % (again, html.escape(title), nav_bar(account, guard), body))
 
 
-def wbitx_page(title, body, account=None, guard=None):
-    """a page of wbitx.net/manage: its own look and header, the wBitx's
-    site and Manage, and who is signed in"""
+def wbitx_page(title, body, account=None, guard=None, is_whole_title=False):
+    """a page of wbitx.net/manage and /globe: its own look and header, the
+    wBitx's site, Manage and the globe, and who is signed in"""
     right = ""
     if account is not None:
         right = ("<span class=\"who\">Signed in as <strong>%s</strong>"
@@ -2398,12 +2628,14 @@ def wbitx_page(title, body, account=None, guard=None):
                  % (html.escape(account["callsign"]), guard))
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<title>%s - wBitx</title><link rel=\"stylesheet\" href=\"/manage/style.css\">"
+            "<title>%s</title><link rel=\"stylesheet\" href=\"/manage/style.css\">"
             "</head><body><header class=\"top\"><div class=\"wrap top-row\">"
             "<a class=\"mark\" href=\"https://wbitx.net/\">wBitx</a>"
-            "<nav><a href=\"/manage/\">Manage</a></nav>%s</div></header>"
+            "<nav><a href=\"/manage/\">Manage</a><a href=\"/globe/\">Globe</a></nav>"
+            "%s</div></header>"
             "<main class=\"wrap\">%s<p class=\"foot\">Your wBitx and its callsign.</p>"
-            "</main></body></html>\n" % (html.escape(title), right, body))
+            "</main></body></html>\n"
+            % (html.escape(title if is_whole_title else title + " - wBitx"), right, body))
 
 
 def said(text, is_wrong=False):
@@ -3166,9 +3398,33 @@ class Handler(BaseHTTPRequestHandler):
             % (html.escape(account["callsign"]), PASSWORD_SHORTEST, html.escape(secret),
                html.escape(account["callsign"]))))
 
+    def globe_page(self):
+        """the wBitxs that are visible, by town, on a globe: the author's of
+        2026-12-05, for anyone"""
+        self.send(200, wbitx_page("wBitx around the world",
+            "<h1>wBitx around the world</h1>"
+            "<p id=\"total\" aria-live=\"polite\"></p>"
+            "<canvas id=\"globe\"></canvas>"
+            "<p id=\"said\" aria-live=\"polite\">Touch a dot to see the town.</p>"
+            "<p class=\"small\">The wBitxs whose owners have made them visible, each in its "
+            "town as its network address says, or as its grid square when it has one set. "
+            "<a href=\"https://db-ip.com\" rel=\"noopener\">IP Geolocation by DB-IP</a></p>"
+            "<script src=\"/globe/globe.js\"></script>", is_whole_title=True),
+            policy=PAGE_POLICY + "; connect-src 'self'")
+
     def manage_get(self, url, query):
         account = self.service.session_account(self.session_secret())
-        if url.path == "/manage/style.css":
+        if url.path in ("/globe", "/globe/"):
+            self.globe_page()
+        elif url.path == "/globe/globe.js":
+            self.send(200, GLOBE_SCRIPT, "text/javascript; charset=utf-8")
+        elif url.path == "/globe/places.json":
+            self.send(200, json.dumps(self.service.globe_places()), "application/json")
+        elif url.path == "/globe/land.json":
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "static", "land.json"), "rb") as file:
+                self.send(200, file.read(), "application/json", keep="public, max-age=86400")
+        elif url.path == "/manage/style.css":
             self.send(200, WBITX_STYLE, "text/css; charset=utf-8")
         elif url.path == "/manage/pow.js":
             self.send(200, POW_SCRIPT, "text/javascript; charset=utf-8")

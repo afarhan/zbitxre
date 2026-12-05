@@ -347,6 +347,8 @@ class Voip:
         self.floors = {}
         self.usage = dict.fromkeys(("in", "out", "dropped", "overs", "receipts"), 0)
         self.is_gsm_missing_said = False
+        # told of a room whose radios have changed, for remote.py's PRESENT
+        self.rooms_changed = lambda channel: None
 
     # a radio's VOIP going online and offline, from remote.py
 
@@ -431,6 +433,7 @@ class Voip:
         members = self.channels.get(channel, ())
         for member in members:
             self.tell(member.radio, "VOIP ROOM %d %d" % (channel, len(members)))
+        self.rooms_changed(channel)
 
     # a packet
 
