@@ -269,6 +269,9 @@ name it was given on the website. The service tries the cookie of each of that
 callsign's radios, five at most, and the one that made the proof is the radio;
 `WELCOME` says its name.
 
+A wBitx with no account yet signs in as a guest, `AUTH guest`, by a key it
+makes of its cookie; "A wBitx as a guest", below, says how.
+
 A wrong proof, and the connection is closed with `ERROR AUTH` and a reason. A
 radio that has not been added at the website is refused in just this way, and
 goes on showing its cookie and asking, every quarter of a minute, until it is
@@ -780,6 +783,71 @@ the website, "new cookie" takes it; the radio keeps its name and its client
 password. The service lets go, within twenty seconds, of a radio on line
 whose cookie has been changed on the website, or which has been removed
 there, or whose owner's account has been suspended.
+
+## A wBitx as a guest
+
+The author's design of 5 December 2026. A new wBitx joins WiFi and is on the
+air at once, on the calling frequency, 27185 kHz, with no account and no
+callsign. It signs in as a guest, by two names it makes of its cookie, the
+twelve small letters stretched for nothing else:
+
+    G, the guest key   HMAC-SHA256(key = the cookie, "zbitx-guest-1"),
+                       as 64 hex digits in small letters
+    D, the device id   the first 8 hex digits of SHA256 of G, written as
+                       its 64 hex digits
+
+The handshake is the radio's, with `guest`, the device id and the callsign
+its owner set on it, or `-` for none:
+
+    CHALLENGE 5f1c0a...                                     the service
+    AUTH guest 7f3a09c2 VU2ESE <nonce> <proof>              the talkie
+    KEY?                                                    the service, only to
+                                                            a device it has never seen
+    KEY <G>                                                 the talkie, then
+    WELCOME VU2ESE? <proof>                                 the service
+    radio                                                   the talkie
+    OK                                                      the service
+
+The proofs are HMAC-SHA256, keyed with G as its 64 hex digits, of
+`zbitx-auth-1 guest <D> <challenge> <nonce>` and `zbitx-auth-1 server <D>
+<challenge> <nonce>`. The first time, the service checks that the key it is
+sent is the device's, that D is its hash, and keeps it: trust on first use,
+a guest having nothing of anyone's to lose. A wrong proof, a key that is not
+the device's, or a device customer service has barred, is `ERROR AUTH` and
+a reason, a wrong try as a radio's is. At most ten guests are on line from
+one address.
+
+**Its name.** A callsign here is 4 to 6 letters and figures with at least
+one letter, any word and not only a ham's, and no longer than a call by
+callsign carries. The guest has the one it claims unless an account has it,
+or another wBitx claimed it and was seen with it in the last thirty days,
+and is welcomed by it with a `?` after it, `VU2ESE?`, until it is
+registered. With none, or one refused, it is `ANON-` and the first four of
+its device id in capitals, `ANON-7F3A`.
+
+**On the line** a guest is a radio like any other: `PING`, `ALLOWS`, `VOIP
+STREAM`, `TEXT`, receipts, with its stream's keys made with G in place of the
+stretched cookie. In speech packets, receipts, `VOIP BUSY` and `TEXT`, it is
+named by its name, `VU2ESE?` or `ANON-7F3A`; it is reached by a call or text
+to the callsign it claims, `VU2ESE`, as an account's radios are, and an ANON
+cannot be called. Nothing of it is streamed or kept: `streaming` is taken out
+of what it allows, its `GRID` is let pass, its settings are not copied, and
+no client joins it.
+
+**Registered.** Its owner registers it at `https://wbitx.net/manage/` with
+the code its screen shows, which is its cookie, an email address, and a
+callsign, or the one it claims as a guest. A link is mailed; followed, a
+password is chosen, and the account is made with the talkie as its radio.
+The service then says on the guest's line, within twenty seconds, or as
+soon as it is on line again,
+
+    REGISTERED VU2ESE                                       the service
+
+and closes it. The talkie keeps the callsign, stretches its cookie with it,
+and signs in with `AUTH radio` from then on. One that signs in so and is
+refused, removed or given a new cookie elsewhere, goes back to `AUTH guest`.
+A guest whose callsign has since become another's account is let go, and
+comes back as ANON.
 
 ## Not done yet
 

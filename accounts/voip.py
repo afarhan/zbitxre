@@ -156,6 +156,16 @@ byte nonce, the ten frames encrypted, an eight byte seal. It is passed on
 unopened, never decoded, and only to radios that say "private" among what
 they allow, never an sBitx, whose speech may go on the air.
 
+A WBITX AS A GUEST
+
+A wBitx with no account, remote.py's guest, the author's of 5 December
+2026, is a stream like any other, with two names: the callsign it claims,
+VU2ESE, by which a call reaches it as it reaches an account's radios, or
+none, and then it cannot be called; and the name it is shown by, VU2ESE?
+or ANON-7F3A, which is written into the packets it speaks and the
+receipts it sends, and said when it breaks in. An account's radio has its
+callsign for both.
+
 A radio sends kind 0 every quarter of a minute and when its dial moves:
 that keeps it in its channel, keeps its home router's way in open, and
 says where it is tuned. One not heard from for GONE_AFTER_S is let go.
@@ -268,14 +278,16 @@ def packet(stream_id, key, kind, callsign, hz, number, sound=bytes(SOUND_BYTES),
 
 
 class Stream:
-    """a radio that has VOIP online: its keys, its account's callsign, the
+    """a radio that has VOIP online: its keys, its account's callsign, or
+    a guest's, which calls reach it by, the name it is shown by, the
     address its packets come from, its channel, and how it has been
     speaking"""
 
-    def __init__(self, radio, stream_id, callsign, cookie_key, nonce):
+    def __init__(self, radio, stream_id, callsign, cookie_key, nonce, name=None):
         self.radio = radio
         self.id = stream_id
         self.callsign = callsign
+        self.name = callsign if name is None else name
         self.up_key = key_for("zbitx-voip-up-1", cookie_key, nonce)
         self.down_key = key_for("zbitx-voip-down-1", cookie_key, nonce)
         self.address = None
@@ -338,9 +350,9 @@ class Voip:
 
     # a radio's VOIP going online and offline, from remote.py
 
-    def open(self, radio, stream_id, callsign, cookie_key, nonce):
+    def open(self, radio, stream_id, callsign, cookie_key, nonce, name=None):
         self.close(radio)
-        stream = Stream(radio, stream_id, callsign, cookie_key, nonce)
+        stream = Stream(radio, stream_id, callsign, cookie_key, nonce, name)
         self.streams[stream_id] = stream
         self.stream_of[radio] = stream_id
         return stream
@@ -490,7 +502,7 @@ class Voip:
             if member is stream or member.address is None:
                 continue
             member.sent = (member.sent + 1) % (1 << 32)
-            self.send(packet(member.id, member.down_key, KIND_RECEIPT, stream.callsign, hz,
+            self.send(packet(member.id, member.down_key, KIND_RECEIPT, stream.name, hz,
                              member.sent, report), member.address)
             self.usage["receipts"] += 1
 
@@ -508,7 +520,7 @@ class Voip:
         """who hears a room: a channel's radios, or a callsign's"""
         if isinstance(room, str):
             return [each for each in self.streams.values()
-                    if each.callsign.upper() == room]
+                    if each.callsign and each.callsign.upper() == room]
         return self.channels.get(room, ())
 
     def call(self, stream, hz, sound, now, codec=CODEC_MULAW):
@@ -542,7 +554,7 @@ class Voip:
             # one who began speaking after the speaker did breaks in; the
             # speaker, speaking on, has not begun again and cannot
             if stream.run_began <= floor.began:
-                self.drop(stream, floor.stream.callsign, now)
+                self.drop(stream, floor.stream.name, now)
                 return
             self.end_over(channel, now)
             floor = self.floors[channel] = Floor(stream, now)
@@ -592,7 +604,7 @@ class Voip:
 
     def send_speech(self, member, stream, hz, sound, codec):
         member.sent = (member.sent + 1) % (1 << 32)
-        self.send(packet(member.id, member.down_key, KIND_SPEECH, stream.callsign, hz,
+        self.send(packet(member.id, member.down_key, KIND_SPEECH, stream.name, hz,
                          member.sent, sound, codec), member.address)
         self.usage["out"] += 1
 
@@ -642,7 +654,7 @@ class Voip:
                  else "on %d kHz" % channel)
         self.say("voip: %s spoke %s for %d s, heard by %d; %d frames of %d, "
                  "%d more than %d ms after the one before, the longest gap %d ms" % (
-                     floor.stream.callsign, where, round(seconds), floor.heard_by,
+                     floor.stream.name, where, round(seconds), floor.heard_by,
                      floor.packets, round(seconds * PACKETS_A_SECOND) + 1, floor.late,
                      round(LATE_S * 1000), round(floor.longest_gap * 1000)))
 

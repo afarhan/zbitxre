@@ -35,12 +35,12 @@ class Radio:
     """a radio with VOIP online, as the repeater sees it: what it sends is
     numbered and tagged with its up key"""
 
-    def __init__(self, repeater, number, callsign, address):
+    def __init__(self, repeater, number, callsign, address, name=None):
         self.number = number
         self.id = bytes([number]) * voip.STREAM_ID_BYTES
         self.address = address
         self.nonce = "%032x" % number
-        self.stream = repeater.open(number, self.id, callsign, COOKIE_KEY, self.nonce)
+        self.stream = repeater.open(number, self.id, callsign, COOKIE_KEY, self.nonce, name)
         self.up_key = voip.key_for("zbitx-voip-up-1", COOKIE_KEY, self.nonce)
         self.down_key = voip.key_for("zbitx-voip-down-1", COOKIE_KEY, self.nonce)
         self.said = 100
@@ -61,8 +61,9 @@ class VoipTest(unittest.TestCase):
                                   lambda radio, line: self.told.append((radio, line)),
                                   2000, self.said.append)
 
-    def radio(self, number, callsign, hz=7074000):
-        radio = Radio(self.repeater, number, callsign, ("198.51.100.%d" % number, 40000 + number))
+    def radio(self, number, callsign, hz=7074000, name=None):
+        radio = Radio(self.repeater, number, callsign, ("198.51.100.%d" % number, 40000 + number),
+                      name)
         self.tuned(radio, hz)
         return radio
 
@@ -571,6 +572,44 @@ class VoipTest(unittest.TestCase):
         self.speak(c, packets=2)
         self.assertEqual(len(self.to(b)), 4)
         self.assertNotIn("VOIP BUSY", " ".join(self.told_to(c)))
+
+    # a wBitx as a guest: called by its callsign, shown by its name
+
+    def callsign_in(self, data):
+        return data[voip.STREAM_ID_BYTES + 2:voip.STREAM_ID_BYTES + 12].rstrip(b"\0")
+
+    def test_a_guest_is_shown_by_its_name_and_called_by_its_callsign(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE", 14200000, name="VU2ESE?")
+        c = self.radio(3, "", name="ANON-7F3A")
+        # in the room, each guest's speech carries its name
+        self.speak(c, packets=2)
+        self.assertEqual([self.callsign_in(each) for each in self.to(a)], [b"ANON-7F3A"] * 2)
+        self.wait(voip.OVER_GAP_S + 0.1)
+        self.assertIn("ANON-7F3A spoke on 7074 kHz", self.said[-1])
+        # a call to the claimed callsign reaches the guest, and its answer
+        # carries its name
+        self.sent.clear()
+        self.speak(a, hz=voip.call_hz("VU2ESE"), packets=2)
+        self.assertEqual(len(self.to(b)), 2)
+        self.assertEqual(self.to(c), [])
+        self.wait(voip.OVER_GAP_S + 0.1)
+        self.speak(b, hz=voip.call_hz("VU2XZ"), packets=1)
+        self.assertEqual(self.callsign_in(self.to(a)[-1]), b"VU2ESE?")
+        # and its receipt
+        self.sent.clear()
+        self.take(b, self.receipt(b, "VU2XZ"))
+        self.assertEqual(self.callsign_in(self.to(a)[0]), b"VU2ESE?")
+        # an ANON cannot be called, not even as ANON
+        self.speak(a, hz=voip.call_hz("ANON"), packets=1)
+        self.assertIn("VOIP BUSY ANON OFF", self.told_to(a))
+
+    def test_one_broken_in_on_by_a_guest_is_told_its_name(self):
+        a = self.radio(1, "VU2XZ")
+        b = self.radio(2, "VU2ESE", name="VU2ESE?")
+        self.speak(a, packets=3)
+        self.both(a, b, packets=3)
+        self.assertIn("VOIP BUSY VU2ESE?", self.told_to(a))
 
     def test_tuned_to_a_call_keeps_the_radio_in_its_channel(self):
         a = self.radio(1, "VU2XZ")

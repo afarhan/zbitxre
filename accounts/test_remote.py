@@ -1334,5 +1334,252 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(after["client_key"], before["client_key"])
 
 
+class Guest:
+    """in place of a wBitx with no account: signs in as a guest, by its
+    device id, giving its key when asked, and the callsign it claims"""
+
+    def __init__(self, port, cookie, claim="-", given_key=None, proof_key=None):
+        self.key = accounts.guest_key(accounts.tidy_secret(cookie))
+        self.device = accounts.device_of(self.key)
+        self.connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.file = self.connection.makefile("rw", newline="\n")
+        challenge = self.read().split()[1]
+        nonce = secrets.token_hex(16)
+        self.say("AUTH guest %s %s %s %s" % (self.device, claim, nonce, remote.proof(
+            proof_key or self.key, "guest", self.device, challenge, nonce)))
+        self.welcome = self.read()
+        self.is_asked = self.welcome == "KEY?"
+        if self.is_asked:
+            self.say("KEY %s" % (given_key or self.key))
+            self.welcome = self.read()
+        words = self.welcome.split()
+        self.name = words[1] if words[:1] == ["WELCOME"] else None
+        if self.name is not None:
+            assert hmac.compare_digest(words[2], remote.proof(
+                self.key, "server", self.device, challenge, nonce)), "the service's proof"
+            self.say("radio")
+            assert self.read() == "OK"
+        self.passed = []
+
+    say = Talkie.say
+    read = Talkie.read
+    read_until = Talkie.read_until
+    close = Talkie.close
+
+
+class GuestTest(unittest.TestCase):
+    """a wBitx as a guest of the service, with no radio's daemon"""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        settings = accounts.Settings()
+        settings.database = os.path.join(self.folder, "accounts.db")
+        settings.decodes = os.path.join(self.folder, "decodes.db")
+        settings.registration = "open"
+        settings.pow_bits = 0
+        self.mail = Mail()
+        self.loop = asyncio.new_event_loop()
+        self.remote = remote.Remote(settings)
+        self.service = self.remote.service
+        self.service.mailer = self.mail
+        self.remote.say = lambda text: None
+        started = threading.Event()
+
+        def run():
+            asyncio.set_event_loop(self.loop)
+            self.tcp = self.loop.run_until_complete(self.remote.serve("127.0.0.1", 0))
+            started.set()
+            self.loop.run_forever()
+
+        threading.Thread(target=run, daemon=True).start()
+        started.wait(5)
+        self.port = self.tcp.sockets[0].getsockname()[1]
+        self.guests = []
+
+    def tearDown(self):
+        for guest in self.guests:
+            guest.close()
+
+        async def stop():
+            self.tcp.close()
+            for task in asyncio.all_tasks():
+                if task is not asyncio.current_task():
+                    task.cancel()
+
+        asyncio.run_coroutine_threadsafe(stop(), self.loop).result(5)
+        time.sleep(0.1)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        remote.REVOKED_LOOK_S = 20
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def guest(self, cookie, claim="-", **more):
+        guest = Guest(self.port, cookie, claim, **more)
+        self.guests.append(guest)
+        return guest
+
+    def make_account(self, callsign, email):
+        self.service.register(callsign, email, "", "127.0.0.1")
+        link = self.mail.sent[-1].split("/password?t=")[1].split()[0]
+        self.service.set_password(link, PASSWORD, PASSWORD)
+        with self.service.store.open() as db:
+            return db.execute("select * from accounts where callsign = ?",
+                              (callsign,)).fetchone()
+
+    def wait_for(self, what, said, seconds=5):
+        ends = time.time() + seconds
+        while time.time() < ends:
+            if what():
+                return
+            time.sleep(0.05)
+        self.fail(said)
+
+    def test_a_new_guest_is_asked_for_its_key_once_and_is_anon(self):
+        first = self.guest("abcd-efgh-jkmn")
+        self.assertTrue(first.is_asked)
+        self.assertEqual(first.name, "ANON-" + first.device[:4].upper())
+        kept = self.service.guest(first.device)
+        self.assertEqual(kept["key"], first.key)
+        first.close()
+        again = self.guest("abcd-efgh-jkmn")
+        self.assertFalse(again.is_asked)
+        self.assertEqual(again.name, first.name)
+        again.say("PING")
+        self.assertEqual(again.read(), "PONG")
+        self.assertIn(-kept["id"], self.remote.lines)
+
+    def test_a_key_not_the_devices_and_a_wrong_proof_are_wrong_tries(self):
+        wrong = accounts.guest_key("pqrstuvwxyza")
+        guest = self.guest("abcd-efgh-jkmn", given_key=wrong, proof_key=wrong)
+        self.assertTrue(guest.is_asked)
+        self.assertTrue(guest.welcome.startswith("ERROR AUTH"), guest.welcome)
+        self.assertIsNone(self.service.guest(guest.device))
+        # known now, its proof made with another key is refused
+        self.guest("abcd-efgh-jkmn").close()
+        guest = self.guest("abcd-efgh-jkmn", proof_key=wrong)
+        self.assertFalse(guest.is_asked)
+        self.assertEqual(guest.welcome, "ERROR AUTH wrong proof for that device")
+        self.assertEqual(len(self.remote.wrong["127.0.0.1"]), 2)
+        # nor is a device that is not one
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        file = connection.makefile("rw", newline="\n")
+        file.readline()
+        file.write("AUTH guest 7F3A VU2ESE %s %s\n" % ("0" * 32, "0" * 64))
+        file.flush()
+        self.assertTrue(file.readline().startswith("ERROR AUTH expected"))
+        connection.close()
+
+    def test_a_claim_is_taken_unless_it_is_an_accounts_or_another_wbitxs(self):
+        first = self.guest("abcd-efgh-jkmn", "vu2ese")
+        self.assertEqual(first.name, "VU2ESE?")
+        # another wBitx claiming it, while the first is on line and after
+        self.assertTrue(self.guest("pqrs-tuvw-xyza", "VU2ESE").name.startswith("ANON-"))
+        first.close()
+        self.assertTrue(self.guest("bcde-fghj-kmnp", "VU2ESE").name.startswith("ANON-"))
+        # an account's; and a word that is no wBitx's callsign
+        self.make_account("VU3XYZ", "xyz@example.org")
+        self.assertTrue(self.guest("cdef-ghjk-mnpq", "VU3XYZ").name.startswith("ANON-"))
+        self.assertTrue(self.guest("defg-hjkm-npqr", "VU2ESE77").name.startswith("ANON-"))
+        # any word of four to six with a letter
+        self.assertEqual(self.guest("efgh-jkmn-pqrs", "ravi").name, "RAVI?")
+
+    def test_a_barred_guest_is_refused_and_let_go(self):
+        remote.REVOKED_LOOK_S = 0.2
+        guest = self.guest("abcd-efgh-jkmn")
+        with self.service.store.open() as db:
+            db.execute("update guests set banned = 1")
+        self.wait_for(lambda: guest.read() == "", "the barred guest was not let go")
+        self.assertEqual(self.guest("abcd-efgh-jkmn").welcome,
+                         "ERROR AUTH this wBitx is barred from the service")
+
+    def test_ten_guests_an_address(self):
+        letters = accounts.SECRET_LETTERS
+        for number in range(remote.GUESTS_AN_ADDRESS):
+            self.assertIsNotNone(self.guest(letters[number] * 12).name)
+        self.assertEqual(self.guest("z" * 12).welcome,
+                         "ERROR AUTH too many wBitx guests on line from here")
+        # one of them coming again is let in, in place of itself
+        self.assertIsNotNone(self.guest(letters[0] * 12).name)
+
+    def register(self, cookie, callsign):
+        ok, told = self.service.wbitx_register(cookie, "farhan@example.org", callsign,
+                                               "127.0.0.1")
+        self.assertTrue(ok, told)
+        link = self.mail.sent[-1].split("/password?t=")[1].split()[0]
+        self.assertIsNotNone(self.service.set_password(link, PASSWORD, PASSWORD)[0])
+
+    def test_a_guest_registered_is_told_and_let_go(self):
+        remote.REVOKED_LOOK_S = 0.2
+        guest = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        self.register("abcd-efgh-jkmn", "")
+        self.assertEqual(guest.read_until("REGISTERED"), "REGISTERED VU2ESE")
+        self.assertEqual(guest.read(), "")
+        # coming again as a guest, it is told at once
+        again = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        self.assertEqual(again.read_until("REGISTERED", 1), "REGISTERED VU2ESE")
+        # and signs in as a radio
+        talkie = Talkie(self.port, "VU2ESE", "abcdefghjkmn")
+        talkie.close()
+
+    def test_a_guests_claim_registered_by_another_lets_it_go(self):
+        remote.REVOKED_LOOK_S = 0.2
+        guest = self.guest("abcd-efgh-jkmn", "VU2ESE")
+        with self.service.store.open() as db:
+            db.execute("update guests set callsign = ''")
+        self.make_account("VU2ESE", "other@example.org")
+        self.wait_for(lambda: guest.read() == "", "the guest kept a callsign now an account's")
+        self.assertTrue(self.guest("abcd-efgh-jkmn", "VU2ESE").name.startswith("ANON-"))
+
+    def test_a_guest_is_a_radio_on_the_line_by_its_names(self):
+        account = self.make_account("VU3XYZ", "xyz@example.org")
+        ok, told = self.service.radio_add(account, "talkie", "pqrs-tuvw-xyza")
+        self.assertTrue(ok, told)
+        radio = Talkie(self.port, "VU3XYZ", "pqrstuvwxyza")
+        self.guests.append(radio)
+        named = self.guest("abcd-efgh-jkmn", "vu2ese")
+        anon = self.guest("bcde-fghj-kmnp")
+        number = -self.service.guest(named.device)["id"]
+        for each in (radio, named, anon):
+            each.say("ALLOWS remote streaming voip text gsm")
+            each.read_until("TIME")
+        # nothing of a guest is streamed, nor its grid kept
+        self.assertNotIn("streaming", self.remote.allowed[number])
+        named.say("GRID MK97fk")
+        named.say("DECODE 14074000 043015|-12|1797|CQ VU2ESE MK97")
+        # text: sent by its name, to it by its callsign; ANON by its name
+        radio.say("TEXT VU2ESE 12 HELLO")
+        self.assertEqual(named.read_until("TEXT"), "TEXT VU3XYZ VU2ESE 12 HELLO")
+        self.assertEqual(radio.read_until("TEXT"), "TEXT SENT 1")
+        named.say("TEXT VU3XYZ 12 73")
+        self.assertEqual(radio.read_until("TEXT"), "TEXT VU2ESE? VU3XYZ 12 73")
+        anon.say("TEXT VU3XYZ 12 QRZ")
+        self.assertEqual(radio.read_until("TEXT"), "TEXT %s VU3XYZ 12 QRZ" % anon.name)
+        # VoIP, its keys made with its guest key: its speech is named
+        streams = {}
+        for each, key in ((radio, radio.key), (named, named.key)):
+            words = each.read_until("VOIP STREAM").split()
+            udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            udp.bind(("127.0.0.1", 0))
+            udp.settimeout(2)
+            streams[each] = (udp, bytes.fromhex(words[2]),
+                             remote.voip.key_for("zbitx-voip-up-1", key, words[3]))
+        for at, each in enumerate((radio, named, named)):
+            udp, stream, up = streams[each]
+            kind = remote.voip.KIND_SPEECH if at == 2 else remote.voip.KIND_TUNED
+            udp.sendto(remote.voip.packet(stream, up, kind, "", 7074000, at + 1),
+                       ("127.0.0.1", self.port))
+            time.sleep(0.1)
+        heard = streams[radio][0].recv(1024)
+        self.assertEqual(heard[10:18], b"VU2ESE?\0")
+        for udp, _, _ in streams.values():
+            udp.close()
+        # and when it goes, it is remembered as seen
+        with self.service.store.open() as db:
+            db.execute("update guests set seen = 0")
+        named.close()
+        self.wait_for(lambda: number not in self.remote.lines, "the guest was not let go")
+        self.wait_for(lambda: self.service.guest(named.device)["seen"] > 0,
+                      "the guest was not seen as it went")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1, warnings="ignore")

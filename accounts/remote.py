@@ -52,6 +52,40 @@ address is turned away only after a hundred wrong proofs in a quarter of an
 hour, which no radio waiting to be added comes near and which makes
 guessing at twelve letters over the network hopeless.
 
+A WBITX AS A GUEST
+
+The author's design of 5 December 2026: a new wBitx is on the air as soon
+as it is on WiFi, with no account. It signs in as a guest, by its device
+id, eight hex digits, and the callsign its owner set on it, or "-":
+
+    AUTH guest 7f3a09c2 VU2ESE <nonce> <proof>
+    KEY?                         from here, to a device never seen before
+    KEY <its guest key>          and the key is kept, the first time
+    WELCOME VU2ESE? <proof>
+
+accounts.guest_key() and device_of() say what the two are; the proof is
+made as a radio's, with the guest key in place of the stretched cookie, and
+"guest" and the device id in its words. The key is taken on trust the
+first time, once its hash is the device id and the proof is right: a
+guest has nothing to lose but its name. It has the callsign it claims
+unless that is an account's, or another wBitx's that was seen with it in
+the last thirty days, and is then named VU2ESE?; with none it is ANON and
+the first of its device id, ANON-7F3A. A wrong proof, a key that is not
+the device's, or a device barred by customer service, is a wrong try, as
+a radio's is. At most GUESTS_AN_ADDRESS are on line from one address.
+
+A guest is then a radio on the line like any other, by a number of its
+own: the negative of its row in the guests table, so that what is kept
+here by a radio's number works for it, and what is written to the
+database by a radio's number touches nothing. It is heard and called and
+sent text as its callsign, VU2ESE, and named in what it says by its name,
+VU2ESE? or ANON-7F3A; an ANON is not called. Nothing of a guest is
+streamed or kept: not its sound, its settings, its grid or its FT8, and no
+client joins it. Once its talkie has been added to an account at
+wbitx.net/manage, which the device id kept with every radio tells, it is
+told so, "REGISTERED VU2ESE", and let go, within REVOKED_LOOK_S, and signs
+in as a radio from then on.
+
 WHAT A RADIO'S DAEMON SAYS NEXT
 
     radio                 this is the connection the daemon keeps while the
@@ -371,6 +405,9 @@ TEXT_A_SECOND = 5
 TEXT_BURST = 20
 VOIP_SWEEP_S = 1
 REVOKED_LOOK_S = 20
+GUESTS_AN_ADDRESS = 10
+DEVICE_FORM = re.compile(r"^[0-9a-f]{%d}$" % accounts.DEVICE_DIGITS)
+GUEST_KEY_FORM = re.compile(r"^[0-9a-f]{64}$")
 DECODES_KEPT_EVERY_S = 2
 DECODES_REMEMBERED = 400
 DECODE_LINE = re.compile(
@@ -448,6 +485,8 @@ class Remote:
         self.allowed = {}          # a radio's id -> what its owner allows: "remote", "streaming"
         self.owners_listening = set()  # those listening who are the radio's owner, signed in
         self.callsign_of = {}      # a radio's id -> its account's callsign, while it is on line
+        self.name_of = {}          # and the name it is shown by: the callsign, VU2ESE?, ANON-7F3A
+        self.guests = {}           # a guest's number -> what greet_guest() made of it, on line
         self.text_tokens = {}      # a radio's id -> (words it may yet send, when that was)
         self.voip = voip.Voip(self.send_voip, self.tell_radio, settings.voip_packets_a_second,
                               lambda text: self.say(text),
@@ -499,9 +538,13 @@ class Remote:
         challenge = secrets.token_hex(16)
         writer.write(("CHALLENGE %s\n" % challenge).encode())
         words = (await self.read_line(reader, HELLO_WAIT_S)).split()
+        if words[:2] == ["AUTH", "guest"] and len(words) == 6:
+            guest = await self.greet_guest(reader, writer, address, challenge, words[2:])
+            return ("radio", guest) if guest is not None else (None, None)
         if (len(words) != 5 or words[0] != "AUTH" or words[1] not in ("radio", "client")
                 or not re.fullmatch(r"[0-9a-f]{32}", words[3])):
-            writer.write(b"ERROR AUTH expected: AUTH radio|client <name> <nonce> <proof>\n")
+            writer.write(b"ERROR AUTH expected: AUTH radio|client <name> <nonce> <proof>, "
+                         b"or AUTH guest <device> <callsign or -> <nonce> <proof>\n")
             return None, None
         side, name, nonce = words[1], words[2][:40], words[3]
         found = await asyncio.get_running_loop().run_in_executor(
@@ -525,6 +568,66 @@ class Remote:
                 db.execute("update radios set last_seen = ? where id = ?",
                            (accounts.now(), radio["id"]))
         return side, radio
+
+    @staticmethod
+    def is_guest(radio):
+        return radio < 0
+
+    async def greet_guest(self, reader, writer, address, challenge, words):
+        """a wBitx with no account: its device id, the callsign it claims or
+        '-', its nonce and its proof. Returns what it is, as a radio's row
+        would say, or None"""
+        device, claim, nonce, answer = words
+        if not DEVICE_FORM.match(device) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            writer.write(b"ERROR AUTH expected: AUTH guest <device> <callsign or -> "
+                         b"<nonce> <proof>\n")
+            return None
+        kept = self.service.guest(device)
+        key = kept["key"] if kept is not None else None
+        if kept is None:
+            # never seen: the key is asked for, and taken if it is the device's
+            writer.write(b"KEY?\n")
+            said = (await self.read_line(reader, HELLO_WAIT_S)).split()
+            if (len(said) == 2 and said[0] == "KEY" and GUEST_KEY_FORM.match(said[1])
+                    and accounts.device_of(said[1]) == device):
+                key = said[1]
+        refusal = ""
+        if key is None:
+            refusal = "that is not the key of that device"
+        elif not hmac.compare_digest(answer, proof(key, "guest", device, challenge, nonce)):
+            refusal = "wrong proof for that device"
+        elif kept is not None and kept["banned"]:
+            refusal = "this wBitx is barred from the service"
+        if refusal:
+            self.wrong.setdefault(address, []).append(time.time())
+            writer.write(("ERROR AUTH %s\n" % refusal).encode())
+            return None
+        number = -kept["id"] if kept is not None else None
+        from_there = [each for each, guest in self.guests.items()
+                      if guest["address"] == address and each != number]
+        if len(from_there) >= GUESTS_AN_ADDRESS:
+            writer.write(b"ERROR AUTH too many wBitx guests on line from here\n")
+            return None
+        on_line = {guest["callsign"]: guest["device"] for guest in self.guests.values()
+                   if guest["callsign"]}
+        number, callsign = self.service.guest_signs_in(device, key, claim, on_line)
+        guest = {"id": -number, "device": device, "callsign": callsign, "key": key,
+                 "name": accounts.guest_name(device, callsign), "address": address}
+        writer.write(("WELCOME %s %s\n" % (
+            guest["name"], proof(key, "server", device, challenge, nonce))).encode())
+        return guest
+
+    def is_still_the_guest(self, guest):
+        """whether a guest on line may stay one: once its talkie has been
+        added to an account it is told the callsign, REGISTERED VU2ESE, and
+        let go, to sign in as a radio; one barred, or whose callsign another
+        has made an account of, is let go and comes back as it may"""
+        registered, is_welcome = self.service.guest_standing(guest["device"],
+                                                             guest["callsign"])
+        if registered:
+            self.tell_radio(guest["id"], "REGISTERED %s" % registered)
+            self.say("%s is registered as %s" % (guest["name"], registered))
+        return is_welcome
 
     async def meet(self, reader, writer):
         address = writer.get_extra_info("peername")[0]
@@ -566,7 +669,11 @@ class Remote:
 
     async def radio_line(self, device, reader, writer):
         radio = device["id"]
-        name = accounts.radio_id(device["callsign"], device["suffix"])
+        is_guest = self.is_guest(radio)
+        if is_guest:
+            name = device["name"]
+        else:
+            name = accounts.radio_id(device["callsign"], device["suffix"])
         before = self.lines.get(radio)
         if before is not None:
             before.close()
@@ -575,7 +682,13 @@ class Remote:
             db.execute("update radios set online = 1 where id = ?", (radio,))
         writer.write(b"OK\n")
         self.say("%s is on line" % name)
-        self.cookie_keys[radio] = accounts.stretch(device["cookie"], device["callsign"])
+        if is_guest:
+            self.guests[radio] = device
+            self.cookie_keys[radio] = device["key"]
+            self.name_of[radio] = name
+        else:
+            self.cookie_keys[radio] = accounts.stretch(device["cookie"], device["callsign"])
+            self.name_of[radio] = device["callsign"]
         self.callsign_of[radio] = device["callsign"]
         # until its daemon says what its owner allows, it is taken to allow
         # everything, as a daemon from before there was a choice does
@@ -583,9 +696,16 @@ class Remote:
         self.tell_listeners(radio, "online")
         if self.listeners.get(radio):
             self.start_stream(radio)
-        copying = asyncio.ensure_future(self.keep_a_copy(radio))
-        revoked = asyncio.ensure_future(self.until_revoked(
-            lambda: self.is_still_the_radio(device), writer.close))
+        if is_guest:
+            copying = asyncio.ensure_future(asyncio.sleep(0))
+            is_still_good = lambda: self.is_still_the_guest(device)
+            # a talkie added to an account while it was away is told at once
+            if not is_still_good():
+                writer.close()
+        else:
+            copying = asyncio.ensure_future(self.keep_a_copy(radio))
+            is_still_good = lambda: self.is_still_the_radio(device)
+        revoked = asyncio.ensure_future(self.until_revoked(is_still_good, writer.close))
         try:
             while True:
                 line = await self.read_line(reader, RADIO_QUIET_S)
@@ -593,7 +713,8 @@ class Remote:
                     writer.write(b"PONG\n")
                     await writer.drain()
                 elif line.split(" ")[0] == "GRID":
-                    self.keep_the_grid(radio, line.partition(" ")[2])
+                    if not is_guest:
+                        self.keep_the_grid(radio, line.partition(" ")[2])
                 elif TUNED_LINE.match(line):
                     self.tuned[radio] = line[len("TUNED "):]
                     self.tell_listeners(radio, "tuned " + self.tuned[radio])
@@ -618,6 +739,9 @@ class Remote:
                 with self.store.open() as db:
                     db.execute("update radios set online = 0, last_seen = ? where id = ?",
                                (accounts.now(), radio))
+                if is_guest:
+                    self.guests.pop(radio, None)
+                    self.service.guest_seen(device["device"])
                 self.say("%s is off line" % name)
 
     # the radio's sound
@@ -987,6 +1111,9 @@ class Remote:
         the radio, for the globe to show it grey when it is not; and when
         streaming stops, those listening who are not its owner are told so
         and let go"""
+        if self.is_guest(radio):
+            # a guest's sound is not streamed, its FT8 not kept
+            allowed = allowed - {"streaming"}
         self.allowed[radio] = allowed
         if "text" in allowed:
             self.tell_radio(radio, "TIME %d" % int(time.time()))
@@ -1017,7 +1144,8 @@ class Remote:
             return
         stream = secrets.token_bytes(voip.STREAM_ID_BYTES)
         nonce = secrets.token_hex(16)
-        self.voip.open(radio, stream, self.callsign_of[radio], self.cookie_keys[radio], nonce)
+        self.voip.open(radio, stream, self.callsign_of[radio], self.cookie_keys[radio], nonce,
+                       self.name_of[radio])
         self.say("radio %d is on VoIP" % radio)
         self.tell_radio(radio, "VOIP STREAM %s %s" % (stream.hex(), nonce))
 
@@ -1048,11 +1176,12 @@ class Remote:
             members = self.voip.channels.get(int(to), ())
             them = {member.radio for member in members}
         else:
-            them = {each for each, callsign in self.callsign_of.items() if callsign.upper() == to.upper()}
+            them = {each for each, callsign in self.callsign_of.items()
+                    if callsign and callsign.upper() == to.upper()}
         them = [each for each in them
                 if each != radio and "text" in self.allowed.get(each, ()) and each in self.lines]
         for each in them:
-            self.tell_radio(each, "TEXT %s %s %s %s" % (self.callsign_of[radio], to, wpm, word))
+            self.tell_radio(each, "TEXT %s %s %s %s" % (self.name_of[radio], to, wpm, word))
         self.usage["texts"] += 1
         self.tell_radio(radio, "TEXT SENT %d" % len(them))
 
