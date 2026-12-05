@@ -520,7 +520,7 @@ class AccountsTest(unittest.TestCase):
         link = self.mail.last_link()
         _, text = self.browser.post("/password", {"t": link, "password": "short",
                                                   "again": "short"})
-        self.assertIn("at least 10 characters", text)
+        self.assertIn("at least 8 characters", text)
         _, text = self.browser.post("/password", {"t": link, "password": PASSWORD,
                                                   "again": PASSWORD + "x"})
         self.assertIn("not the same", text)
