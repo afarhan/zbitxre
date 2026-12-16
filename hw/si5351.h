@@ -11,6 +11,10 @@
 #define SI5351_CLOCKS 3
 #define SI5351_MIN_HZ 500000u
 #define SI5351_MAX_HZ 125000000u
+// the crystal or TCXO it may be told it has: 25 or 27 MHz, with room for
+// what a calibration moves it by
+#define SI5351_CRYSTAL_MIN_HZ 24000000u
+#define SI5351_CRYSTAL_MAX_HZ 28000000u
 
 #define SI5351_STATUS_STARTING      0x80
 #define SI5351_STATUS_PLL_B_NO_LOCK 0x40
@@ -18,7 +22,8 @@
 
 int si5351_init(void);
 int si5351_reset_plls(void);
-void si5351_set_crystal(uint32_t hz);
+int si5351_set_crystal(uint32_t hz);
+uint32_t si5351_crystal(void);
 int si5351_set_freq(int clock, uint32_t hz);
 int si5351_clock_off(int clock);
 int si5351_read_status(uint8_t *status);

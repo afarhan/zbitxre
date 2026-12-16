@@ -23,6 +23,7 @@
 // Which radio it is, setup() reads from the radio's hw_settings.ini. A test
 // says which with hw_stand_in_radio() before it calls setup(): a file of
 // that one line is written for the occasion and the core is pointed at it.
+// hw_stand_in_radio_with() writes more lines of the file after it.
 
 #include <stddef.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@
 
 #define KEY_EVENTS_MAX 64
 #define US_PER_SECOND 1000000LL
+#define RADIO_FILE_MAX 1024
 
 static audio_block_fn radio_block;
 static int pin_level[PINS];
@@ -168,15 +170,19 @@ static void remove_radio_file(void) {
 }
 
 void hw_stand_in_radio(const char *radio) {
+	hw_stand_in_radio_with(radio, "");
+}
+
+void hw_stand_in_radio_with(const char *radio, const char *more) {
 	char *path = radio_file;
-	char line[HW_SETTINGS_PATH_MAX];
+	char line[RADIO_FILE_MAX];
 	int file;
 	int length;
 
 	file = mkstemp(path);
 	if (file < 0)
 		return;
-	length = snprintf(line, sizeof(line), "radio=%s\n", radio);
+	length = snprintf(line, sizeof(line), "radio=%s\n%s", radio, more);
 	if (write(file, line, length) == length)
 		snprintf(hw_settings_file, HW_SETTINGS_PATH_MAX, "%s", path);
 	close(file);

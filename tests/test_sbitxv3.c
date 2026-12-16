@@ -23,6 +23,9 @@
 //
 // And it works at bin 512 with the BFO at 40.035 MHz, which the first
 // oscillator's frequency shows.
+//
+// Its hw_settings.ini has the TCXO as it was measured, [tcxo] cal, which
+// must reach the Si5351; a cal in another section must not.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,11 +36,14 @@
 #include "board.h"
 #include "gpio.h"
 #include "sdr.h"
+#include "si5351.h"
 #include "hw_stand_ins.h"
 
 #define ANSWER_MAX 100
 #define ZBITX_RX_LINE 15
 #define HZ_PER_BIN 46.875
+#define TCXO_HZ 25000869u
+#define RADIO_FILE_MORE "[tcxo]\ncal=25000869\n[tx_band_1]\ncal=26000000\n"
 
 static int checks_failed;
 
@@ -77,7 +83,7 @@ int main(void) {
 	int pin_20m;
 
 	printf("sbitx v3:\n");
-	hw_stand_in_radio("sbitxv3");
+	hw_stand_in_radio_with("sbitxv3", RADIO_FILE_MORE);
 	if (setup() < 0) {
 		printf("the radio did not open\n");
 		return EXIT_FAILURE;
@@ -87,6 +93,8 @@ int main(void) {
 	expect(board_find("zbitx") == &board_zbitx_1 && board_find("nothing") == NULL,
 		"zbitx gives the zbitx's, and a name no board has gives none");
 	expect(gpio_read(board->transmitter_pin) == 0, "it starts receiving");
+	expect(si5351_crystal() == TCXO_HZ,
+		"the Si5351 works from the TCXO of [tcxo] cal, and not a cal elsewhere");
 
 	ask("r1:mode=LSB");
 	ask("r1:freq=7100000");

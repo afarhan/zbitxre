@@ -1201,6 +1201,15 @@ static void set_rx_filter(){
 	taken in place of the board's, and so are tr_switch()'s three
 	waits, tr_rx_drain_ms, tr_filter_settle_ms and tr_tx_drain_ms.
 
+	cal, under [tcxo], is the Si5351's crystal as it was measured, in
+	hz, the line sbitx's read_hw_ini() took for si5351_set_calibration()
+	and where a radio upgraded from sbitx already has it. It is given to
+	the Si5351 before the first frequency is set, so that every
+	frequency is right; without it the crystal is taken to be 25 MHz.
+	KK4DAS asked for it on 15 December 2026, for an sbitx v3 whose
+	TCXO is at 25000869 Hz. The section is looked at for this one, as
+	sbitx did, since a cal elsewhere is not the crystal's.
+
 	the file is read first, before a pin is touched, as sbitx.c read
 	it, because it says which radio this is: radio=zbitx. the name
 	picks the board's table, and hw/board.c says how. a radio whose
@@ -1211,8 +1220,9 @@ static void set_rx_filter(){
 
 static int bfo_freq_of_radio;
 static int center_bin_of_radio;
+static long crystal_hz_of_radio;
 
-static void hw_settings_handler(const char *name, const char *value){
+static void hw_settings_handler(const char *section, const char *name, const char *value){
 	static int hw_init_index = 0;
 
 	if (hw_init_index < BANDS_WITH_POWER){
@@ -1233,10 +1243,13 @@ static void hw_settings_handler(const char *name, const char *value){
 		tr_filter_settle_ms = atoi(value);
 	if (!strcmp(name, "tr_tx_drain_ms") && tr_wait_ok(atoi(value)))
 		tr_tx_drain_ms = atoi(value);
+	if (!strcmp(section, "tcxo") && !strcmp(name, "cal"))
+		crystal_hz_of_radio = atol(value);
 }
 
 static void read_hw_ini(){
 	char line[HW_LINE_MAX];
+	char section[HW_LINE_MAX] = "";
 	char name[HW_LINE_MAX];
 	char value[HW_LINE_MAX];
 	FILE *pf = fopen(hw_settings_file, "r");
@@ -1244,8 +1257,10 @@ static void read_hw_ini(){
 	if (!pf)
 		return;
 	while (fgets(line, sizeof(line), pf)){
+		if (sscanf(line, " [%[^]]", section) == 1)
+			continue;
 		if (sscanf(line, " %[^= ] = %s", name, value) == 2)
-			hw_settings_handler(name, value);
+			hw_settings_handler(section, name, value);
 	}
 	fclose(pf);
 }
@@ -1330,6 +1345,20 @@ static void tr_switch(int tx_on){
 	}
 }
 
+static void set_crystal_of_radio(){
+	int is_refused = crystal_hz_of_radio > SI5351_CRYSTAL_MAX_HZ;
+
+	if (!is_refused)
+		is_refused = si5351_set_crystal(crystal_hz_of_radio) < 0;
+	if (is_refused){
+		printf("%s: [tcxo] cal=%ld is not a crystal the Si5351 can have; it is taken as %u Hz\n",
+			hw_settings_file, crystal_hz_of_radio, (unsigned)si5351_crystal());
+		return;
+	}
+	printf("the Si5351's crystal is taken as %u Hz, from [tcxo] cal in %s\n",
+		(unsigned)si5351_crystal(), hw_settings_file);
+}
+
 static void setup_oscillators(){
 	//initialize the SI5351
 
@@ -1371,6 +1400,8 @@ int setup(void){
 		bfo_freq = bfo_freq_of_radio;
 	if (center_bin_of_radio > 0)
 		center_bin = center_bin_of_radio;
+	if (crystal_hz_of_radio > 0)
+		set_crystal_of_radio();
 
 	fft_init();
 	vfo_init_phase_table();

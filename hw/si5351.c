@@ -30,6 +30,13 @@
 // hermes-radio-daemon asks once more after the BFO has first been set, and
 // the radio's start-up should do the same.
 //
+// The crystal is taken to be 25 MHz unless the radio says what it really
+// is, in hz, with si5351_set_crystal(), as sbitx's si5351_set_calibration()
+// did: a radio's TCXO is a few hundred hertz off, and the PLL's multiplier is
+// worked out from the crystal, so every output is off by as many parts per
+// million until it is told. One outside SI5351_CRYSTAL_MIN_HZ to
+// SI5351_CRYSTAL_MAX_HZ is refused, and the one before it kept.
+//
 // The arithmetic gives the same registers as zbitxv2's si5351v2.c, which
 // hermes-radio-daemon's sbitx/sbitx_si5351.c also carries;
 // tests/test_si5351_math.c holds values captured from it.
@@ -110,8 +117,15 @@ static void pack(uint8_t *group, uint32_t whole, uint32_t numerator) {
 	group[7] = p2 & 0xFF;
 }
 
-void si5351_set_crystal(uint32_t hz) {
+int si5351_set_crystal(uint32_t hz) {
+	if (hz < SI5351_CRYSTAL_MIN_HZ || hz > SI5351_CRYSTAL_MAX_HZ)
+		return -1;
 	crystal_hz = hz;
+	return 0;
+}
+
+uint32_t si5351_crystal(void) {
+	return crystal_hz;
 }
 
 int si5351_write_failures(void) {
