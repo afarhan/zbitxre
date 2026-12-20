@@ -44,6 +44,18 @@ through ALSA's own plug-in for that. ALSA reads a user's names from
 runs, and taken away after. A file already there that this did not write
 is left as it is, and the names are then not given: it is the owner's.
 
+The file is written whole or not at all: into a file beside it, put on the
+disk, and then put in its place. An sbitx v3 lost its power on 20 December
+2026 a few seconds after this had written the file, and it was left the
+length it should have been and nothing but zero bytes, as a file can be when
+the power goes before what was written reaches the disk. ALSA then stopped
+at it, "may be old or corrupted", for every program, the radio's own among
+them, and the radio said it had no sound card. And this, finding a file it
+did not know for its own, left it there, so that it stayed broken across
+restarts. A file that is empty, or nothing but zero bytes, has nothing of
+the owner's in it, and is now taken as a write of this one that did not
+finish, and written again.
+
 HOW THE SOUND IS CARRIED
 
 The radio program sends its sound out on the radio as RTP to a multicast
@@ -154,10 +166,28 @@ def take_devices_away():
 
 def is_alsa_names_ours():
     try:
-        with open(ALSA_NAMES) as file:
-            return file.readline() == ALSA_NAMES_BEGIN
+        with open(ALSA_NAMES, "rb") as file:
+            words = file.read()
     except OSError:
         return False
+    if words.startswith(ALSA_NAMES_BEGIN.encode()):
+        return True
+    return words.strip(b"\0 \t\r\n") == b""
+
+
+def write_whole(path, text):
+    """text in a file beside path, on the disk, and then in path's place"""
+    beside = path + ".new"
+    with open(beside, "w") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(beside, path)
+    folder = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def give_alsa_names():
@@ -167,10 +197,9 @@ def give_alsa_names():
         return
     try:
         os.makedirs(os.path.dirname(ALSA_NAMES), exist_ok=True)
-        with open(ALSA_NAMES, "w") as file:
-            file.write(ALSA_NAMES_BEGIN)
-            file.write(ALSA_NAME % (RECEIVE, RECEIVE, "zBitx receive: the radio, heard"))
-            file.write(ALSA_NAME % (TRANSMIT, TRANSMIT, "zBitx transmit: for the radio to send"))
+        write_whole(ALSA_NAMES, ALSA_NAMES_BEGIN
+                    + ALSA_NAME % (RECEIVE, RECEIVE, "zBitx receive: the radio, heard")
+                    + ALSA_NAME % (TRANSMIT, TRANSMIT, "zBitx transmit: for the radio to send"))
     except OSError:
         pass
 

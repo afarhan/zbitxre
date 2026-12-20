@@ -146,6 +146,7 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rade_codec
 	$(BUILD)/test_rade
 	$(BUILD)/test_jtty
+	python3 tests/test_sound_card.py
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
