@@ -10,7 +10,8 @@
 //
 // Over the list are two tabs, CTRL, the controls as they always were, and
 // DX, the spots; and beside them the filter in force, or that there is no
-// link. The tab that was up is up again at the next start.
+// link, and a button that opens the screen they are chosen on,
+// cluster_page.c. The tab that was up is up again at the next start.
 //
 // A SPOT
 //
@@ -41,6 +42,13 @@
 // connection, and each passes over what the other asked for. A list for
 // another search than the last is that window's, and not a change.
 //
+// WHAT IS CHOSEN IS KEPT
+//
+// Writing it to the drive took from a hundredth of a second to half a second
+// on the owner's radio, and longer while it was starting, and the window
+// waited, its RX button too. So it is written apart from the screen, a moment
+// after a tap, and once for several taps together.
+//
 // The link is cluster_link.c's, and what is chosen cluster_settings.c's.
 
 #include <math.h>
@@ -50,6 +58,7 @@
 #include <time.h>
 
 #include "cluster_link.h"
+#include "cluster_page.h"
 #include "cluster_settings.h"
 #include "cluster_view.h"
 #include "countries.h"
@@ -59,7 +68,7 @@
 #define ROWS 60
 #define SAID_ROOM 400
 #define TEXT_ROOM 80
-#define STYLE_ROOM 2048
+#define STYLE_ROOM 4096
 #define SEARCH_ROOM 32
 #define SHOW_AFTER_MS 1000
 #define SHOW_ANYWAY_EVERY_S 10
@@ -69,6 +78,11 @@
 #define HZ_PER_KHZ 1000
 #define HZ_PER_TENTH 100
 #define CALL_LETTERS 8
+#define SAVE_AFTER_MS 500
+// the strip of the tabs is shared out in fortieths
+#define TAB_COLUMNS 9
+#define INFO_COLUMNS 16
+#define MENU_COLUMNS 6
 
 // in the plan's pixels, as the window's sizes are
 #define SPOT_SIZE 10.5
@@ -76,6 +90,11 @@
 #define TAB_SIZE 10
 #define SIDE_MARGIN 3
 #define ROW_MARGIN 2
+#define TITLE_SIZE 11
+#define CHIP_SIZE 10
+#define NAME_WIDTH 56
+#define BACK_WIDTH 48
+#define BAR_HEIGHT 40
 
 struct row {
 	GtkWidget *box;
@@ -95,7 +114,12 @@ static char *settings_path;
 
 static GtkWidget *control_tab;
 static GtkWidget *dx_tab;
+static guint save_due;
+static GThread *writer;
+static int is_writing;
 static GtkWidget *info;
+static GtkWidget *info_box;
+static GtkWidget *menu;
 static GtkWidget *view;
 static GtkWidget *scroller;
 static GtkWidget *remark;
@@ -256,6 +280,42 @@ static void on_scrolled(GtkAdjustment *scroll, gpointer unused) {
 		show_soon();
 }
 
+/* what is chosen, kept */
+
+static gpointer write_settings(gpointer copy) {
+	cluster_settings_save(settings_path, copy);
+	g_free(copy);
+	g_atomic_int_set(&is_writing, 0);
+	return NULL;
+}
+
+static gboolean on_save_due(gpointer unused) {
+	(void)unused;
+	if (g_atomic_int_get(&is_writing))
+		return G_SOURCE_CONTINUE;
+	if (writer != NULL)
+		g_thread_join(writer);
+	g_atomic_int_set(&is_writing, 1);
+	writer = g_thread_new("cluster.ini", write_settings, g_memdup2(&settings, sizeof(settings)));
+	save_due = 0;
+	return G_SOURCE_REMOVE;
+}
+
+static void save_soon(void) {
+	if (save_due == 0)
+		save_due = g_timeout_add(SAVE_AFTER_MS, on_save_due, NULL);
+}
+
+// the window is closing: what was not yet written is
+void cluster_view_end(void) {
+	if (writer != NULL)
+		g_thread_join(writer);
+	writer = NULL;
+	if (save_due != 0)
+		cluster_settings_save(settings_path, &settings);
+	save_due = 0;
+}
+
 /* the link */
 
 static void take_cluster_line(const char *line) {
@@ -265,15 +325,31 @@ static void take_cluster_line(const char *line) {
 		show_soon();
 }
 
+static void say_link(void) {
+	char text[SAID_ROOM];
+
+	g_strlcpy(text, link_said, sizeof(text));
+	if (settings.host[0] == 0)
+		g_strlcpy(text, "DX CLUSTER", sizeof(text));
+	else if (cluster_link_state() == CLUSTER_ON)
+		snprintf(text, sizeof(text), "connected to %.*s", CLUSTER_HOST_ROOM, link_said);
+	if (!countries_are_loaded())
+		g_strlcat(text, "  (no regions: run setup/fetch_countries.sh)", sizeof(text));
+	cluster_page_say(text);
+}
+
 static void take_link_state(enum cluster_state state, const char *said) {
 	(void)state;
 	g_strlcpy(link_said, said, sizeof(link_said));
+	say_link();
 	show_soon();
 }
 
 static void start_link(void) {
-	if (settings.host[0] == 0)
+	if (settings.host[0] == 0) {
+		cluster_link_stop();
 		return;
+	}
 	cluster_link_start(settings.host, callsign, settings.commands, take_cluster_line,
 		take_link_state);
 }
@@ -300,6 +376,38 @@ static void take_log_list(const char *value) {
 		log_timer = g_timeout_add(LOG_ASKED_AFTER_MS, on_time_to_ask, NULL);
 }
 
+static void ask_for_log(void) {
+	is_log_known = 0;
+	window.send_line("log", "");
+}
+
+/* what is chosen on the page */
+
+static void on_filter_changed(void) {
+	save_soon();
+	show_afresh();
+}
+
+static void on_link_changed(void) {
+	save_soon();
+	g_strlcpy(callsign, window.value_of("MYCALLSIGN"), sizeof(callsign));
+	start_link();
+	if (settings.host[0] != 0)
+		ask_for_log();
+	show_afresh();
+}
+
+GtkWidget *cluster_view_page_new(void) {
+	const struct cluster_page_owner owner = {
+		&settings, on_filter_changed, on_link_changed, window.show_page, window.main_page,
+		countries_are_loaded(),
+	};
+	GtkWidget *page = cluster_page_new(&owner);
+
+	say_link();
+	return page;
+}
+
 // a line the radio sent, its first word and the rest
 void cluster_view_took(const char *name, const char *value) {
 	if (settings.host[0] == 0)
@@ -308,10 +416,8 @@ void cluster_view_took(const char *name, const char *value) {
 		g_strlcpy(callsign, value, sizeof(callsign));
 		start_link();
 	}
-	else if (!strcmp(name, "CONTROL") && !strcmp(value, "END")) {
-		is_log_known = 0;
-		window.send_line("log", "");
-	}
+	else if (!strcmp(name, "CONTROL") && !strcmp(value, "END"))
+		ask_for_log();
 	else if (!strcmp(name, "LOG_LIST"))
 		take_log_list(value);
 	else if (!strcmp(name, "ADIF_BEGIN"))
@@ -372,6 +478,7 @@ static void choose_tab(int is_dx) {
 	set_class(control_tab, "in-use", !is_dx);
 	gtk_widget_set_visible(view, is_dx);
 	gtk_widget_set_visible(info, is_dx);
+	gtk_widget_set_visible(gtk_bin_get_child(GTK_BIN(menu)), is_dx);
 	window.tab_chosen(is_dx);
 	if (is_dx)
 		show_afresh();
@@ -385,7 +492,7 @@ static gboolean on_tab_pressed(GtkWidget *tab, GdkEventButton *event, gpointer u
 	if (is_dx == settings.is_shown)
 		return TRUE;
 	choose_tab(is_dx);
-	cluster_settings_save(settings_path, &settings);
+	save_soon();
 	return TRUE;
 }
 
@@ -394,6 +501,15 @@ static gboolean on_info_pressed(GtkWidget *box, GdkEventButton *event, gpointer 
 	(void)event;
 	(void)unused;
 	show_afresh();
+	return TRUE;
+}
+
+static gboolean on_menu_pressed(GtkWidget *box, GdkEventButton *event, gpointer unused) {
+	(void)box;
+	(void)event;
+	(void)unused;
+	if (settings.is_shown)
+		cluster_page_open();
 	return TRUE;
 }
 
@@ -423,9 +539,7 @@ static GtkWidget *tab_new(const char *text) {
 }
 
 GtkWidget *cluster_view_tabs_new(const struct cluster_window *its_window) {
-	GtkWidget *tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	GtkWidget *pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	GtkWidget *info_box = gtk_event_box_new();
+	GtkWidget *tabs = gtk_grid_new();
 
 	window = *its_window;
 	settings_path = g_build_filename(g_get_user_config_dir(), "zbitx", SETTINGS_FILE, NULL);
@@ -435,18 +549,25 @@ GtkWidget *cluster_view_tabs_new(const struct cluster_window *its_window) {
 
 	control_tab = tab_new("CTRL");
 	dx_tab = tab_new("DX");
+	info_box = gtk_event_box_new();
 	info = label_new("", "cluster-info", 0.5);
 	gtk_label_set_ellipsize(GTK_LABEL(info), PANGO_ELLIPSIZE_END);
 	gtk_container_add(GTK_CONTAINER(info_box), info);
 	set_class(info_box, "tile", 1);
 	gtk_widget_add_events(info_box, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(info_box, "button-press-event", G_CALLBACK(on_info_pressed), NULL);
-	gtk_box_set_homogeneous(GTK_BOX(pair), TRUE);
-	gtk_box_pack_start(GTK_BOX(pair), control_tab, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(pair), dx_tab, TRUE, TRUE, 0);
-	gtk_box_set_homogeneous(GTK_BOX(tabs), TRUE);
-	gtk_box_pack_start(GTK_BOX(tabs), pair, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(tabs), info_box, TRUE, TRUE, 0);
+	menu = gtk_event_box_new();
+	gtk_container_add(GTK_CONTAINER(menu), label_new("\u2630", "cluster-info", 0.5));
+	set_class(menu, "tile", 1);
+	gtk_widget_add_events(menu, GDK_BUTTON_PRESS_MASK);
+	g_signal_connect(menu, "button-press-event", G_CALLBACK(on_menu_pressed), NULL);
+
+	gtk_grid_set_column_homogeneous(GTK_GRID(tabs), TRUE);
+	gtk_grid_set_row_homogeneous(GTK_GRID(tabs), TRUE);
+	gtk_grid_attach(GTK_GRID(tabs), control_tab, 0, 0, TAB_COLUMNS, 1);
+	gtk_grid_attach(GTK_GRID(tabs), dx_tab, TAB_COLUMNS, 0, TAB_COLUMNS, 1);
+	gtk_grid_attach(GTK_GRID(tabs), info_box, 2 * TAB_COLUMNS, 0, INFO_COLUMNS, 1);
+	gtk_grid_attach(GTK_GRID(tabs), menu, 2 * TAB_COLUMNS + INFO_COLUMNS, 0, MENU_COLUMNS, 1);
 	return tabs;
 }
 
@@ -549,9 +670,18 @@ void cluster_view_set_scale(double scale) {
 		".spot-elsewhere .spot { color: #FFE000; }"
 		".spot-de, .spot-comment { font-family: monospace; font-size: %dpx; }"
 		".spot-de { color: #00FFFF; margin: 0 %dpx; }"
-		".spot-comment { color: #C0C8D0; }",
+		".spot-comment { color: #C0C8D0; }"
+		".cluster-title { font-size: %dpx; font-weight: bold; color: #FFFFFF; }"
+		".cluster-back { min-width: %dpx; min-height: %dpx; }"
+		".cluster-chip { font-size: %dpx; font-weight: bold; color: #FFFFFF; }"
+		".cluster-chip:disabled { color: #405060; }"
+		".cluster-row-name { font-size: %dpx; color: #00FFFF; min-width: %dpx;"
+		" padding-left: %dpx; }",
 		(int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale),
 		(int)(ROW_MARGIN * scale), (int)(SIDE_MARGIN * scale), (int)(SPOT_SIZE * scale),
-		(int)(SIDE_MARGIN * scale), (int)(COMMENT_SIZE * scale), (int)(SIDE_MARGIN * scale));
+		(int)(SIDE_MARGIN * scale), (int)(COMMENT_SIZE * scale), (int)(SIDE_MARGIN * scale),
+		(int)(TITLE_SIZE * scale), (int)(BACK_WIDTH * scale), (int)(BAR_HEIGHT * scale),
+		(int)(CHIP_SIZE * scale), (int)(CHIP_SIZE * scale), (int)(NAME_WIDTH * scale),
+		(int)(SIDE_MARGIN * scale));
 	gtk_css_provider_load_from_data(css, rules, -1, NULL);
 }

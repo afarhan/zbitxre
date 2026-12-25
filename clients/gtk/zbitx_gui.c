@@ -505,6 +505,7 @@
 #include "wifi.h"
 #include "logbook_window.h"
 #include "cluster_view.h"
+#include "cluster_page.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -4093,6 +4094,10 @@ static gboolean on_key(GtkWidget *widget, GdkEventKey *event, gpointer unused) {
 	(void)unused;
 	if (is_page_shown(PAGE_TEXT))
 		return on_key_while_typing(event);
+	if (is_page_shown(CLUSTER_TEXT_PAGE)) {
+		cluster_page_key(event);
+		return TRUE;
+	}
 	if (event->keyval == GDK_KEY_Up) {
 		turn_selected(1, -1);
 		return TRUE;
@@ -5253,7 +5258,7 @@ static void on_tab_chosen(int is_dx) {
 
 static void create_cluster(void) {
 	static const struct cluster_window window = {
-		send_line, value_of, tune_to_spot, on_tab_chosen,
+		send_line, value_of, tune_to_spot, on_tab_chosen, show_page, PAGE_MAIN,
 	};
 
 	put(cluster_view_tabs_new(&window), LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, TABS_HEIGHT);
@@ -5426,6 +5431,8 @@ static GtkWidget *create_window(void) {
 		create_list_page("WIFI", PAGE_SETTINGS, &wifi_list), PAGE_WIFI);
 	gtk_stack_add_named(GTK_STACK(pages), create_wifi_key_page(), PAGE_WIFI_KEY);
 	gtk_stack_add_named(GTK_STACK(pages), create_text_page(), PAGE_TEXT);
+	gtk_stack_add_named(GTK_STACK(pages), cluster_view_page_new(), CLUSTER_PAGE);
+	gtk_stack_add_named(GTK_STACK(pages), cluster_page_text_new(), CLUSTER_TEXT_PAGE);
 	gtk_container_add(GTK_CONTAINER(window), pages);
 
 	g_signal_connect(screen, "size-allocate", G_CALLBACK(on_screen_sized), NULL);
@@ -5482,5 +5489,6 @@ int main(int argc, char **argv) {
 	try_to_connect();
 	g_timeout_add(SILENCE_LOOKED_AT_EVERY_MS, on_silence_looked_at, NULL);
 	gtk_main();
+	cluster_view_end();
 	return 0;
 }

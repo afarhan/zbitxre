@@ -360,7 +360,8 @@ gui: $(GUI)
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
-CLUSTER_PARTS = clients/gtk/cluster_view.c clients/gtk/cluster_settings.c \
+CLUSTER_PARTS = clients/gtk/cluster_view.c clients/gtk/cluster_page.c \
+	clients/gtk/cluster_settings.c \
 	clients/gtk/cluster_link.c clients/gtk/spots.c clients/gtk/countries.c
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
 	$(CLUSTER_PARTS) \
@@ -368,7 +369,7 @@ GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/cluster_view.h clients/gtk/cluster_settings.h clients/gtk/cluster_link.h \
+		clients/gtk/cluster_view.h clients/gtk/cluster_page.h clients/gtk/cluster_settings.h clients/gtk/cluster_link.h \
 		clients/gtk/spots.h clients/gtk/countries.h \
 		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h

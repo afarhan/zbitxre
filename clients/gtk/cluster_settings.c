@@ -7,6 +7,7 @@
 //
 //     [cluster]
 //     host=dxc.ve7cc.net:23
+//     other=dxc.example.net:7300
 //     commands=SET/FT8
 //     shown=true
 //
@@ -19,6 +20,7 @@
 //     hide_logged=false
 //     minutes=30
 //
+// other is the last host that was typed, kept while another is in use.
 // bands and modes may be ALL, or MINE for what the radio is on. No zones is
 // all of them. A word that is not known is passed over, and a line with none
 // that is known is ALL, so that a slip never leaves the list empty.
@@ -43,6 +45,7 @@
 #define MOST_MINUTES 1440
 #define SECONDS_A_MINUTE 60
 #define HIGHEST_ZONE 40
+#define ZONES_ROOM 128
 #define ONLY_THE_OWNER 0600
 
 static const char *const kind_names[SPOT_KINDS] = { "CW", "PHONE", "FT8", "OTHER" };
@@ -52,11 +55,11 @@ static const char *const continent_names[SPOT_CONTINENTS] = {
 
 typedef const char *(*name_fn)(int n);
 
-static const char *kind_name(int n) {
+const char *cluster_settings_kind_name(int n) {
 	return kind_names[n];
 }
 
-static const char *continent_name(int n) {
+const char *cluster_settings_continent_name(int n) {
 	return continent_names[n];
 }
 
@@ -116,39 +119,53 @@ static void write_words(GKeyFile *file, const char *key, unsigned bits, name_fn 
 	g_string_free(text, TRUE);
 }
 
-static uint64_t read_zones(GKeyFile *file) {
-	char *text = g_key_file_get_string(file, FILTER, "de_zones", NULL);
-	char **words;
+// "3 4 5" or "3,4,5"; what is no zone is passed over
+uint64_t cluster_settings_read_zones(const char *text) {
+	char **words = g_strsplit_set(text, " ,;", -1);
 	uint64_t zones = SPOT_ALL_ZONES;
 	gint64 zone;
 	int i;
 
-	if (text == NULL)
-		return zones;
-	words = g_strsplit_set(text, " ,;", -1);
 	for (i = 0; words[i] != NULL; i++) {
 		zone = g_ascii_strtoll(words[i], NULL, 10);
 		if (zone >= 1 && zone <= HIGHEST_ZONE)
 			zones |= SPOT_ZONE_BIT(zone);
 	}
 	g_strfreev(words);
-	g_free(text);
 	return zones;
 }
 
-static void write_zones(GKeyFile *file, uint64_t zones) {
-	GString *text = g_string_new(NULL);
+void cluster_settings_say_zones(uint64_t zones, char *text, int room) {
+	GString *said = g_string_new(NULL);
 	int zone;
 
 	for (zone = 1; zone <= HIGHEST_ZONE; zone++) {
 		if (!(zones & SPOT_ZONE_BIT(zone)))
 			continue;
-		if (text->len > 0)
-			g_string_append_c(text, ' ');
-		g_string_append_printf(text, "%d", zone);
+		if (said->len > 0)
+			g_string_append_c(said, ' ');
+		g_string_append_printf(said, "%d", zone);
 	}
-	g_key_file_set_string(file, FILTER, "de_zones", text->str);
-	g_string_free(text, TRUE);
+	g_strlcpy(text, said->str, room);
+	g_string_free(said, TRUE);
+}
+
+static uint64_t read_zones(GKeyFile *file) {
+	char *text = g_key_file_get_string(file, FILTER, "de_zones", NULL);
+	uint64_t zones;
+
+	if (text == NULL)
+		return SPOT_ALL_ZONES;
+	zones = cluster_settings_read_zones(text);
+	g_free(text);
+	return zones;
+}
+
+static void write_zones(GKeyFile *file, uint64_t zones) {
+	char text[ZONES_ROOM];
+
+	cluster_settings_say_zones(zones, text, sizeof(text));
+	g_key_file_set_string(file, FILTER, "de_zones", text);
 }
 
 static void read_text(GKeyFile *file, const char *key, char *to, int room) {
@@ -170,15 +187,16 @@ void cluster_settings_load(const char *path, struct cluster_settings *settings) 
 	filter->de_continents = SPOT_BIT(SPOT_NA);
 	if (g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL)) {
 		read_text(file, "host", settings->host, sizeof(settings->host));
+		read_text(file, "other", settings->other_host, sizeof(settings->other_host));
 		read_text(file, "commands", settings->commands, sizeof(settings->commands));
 		settings->is_shown = g_key_file_get_boolean(file, CLUSTER, "shown", NULL);
 		filter->bands = read_words(file, "bands", spot_band_name, SPOT_BANDS,
 			filter->bands, &settings->is_my_band);
-		filter->kinds = read_words(file, "modes", kind_name, SPOT_KINDS,
+		filter->kinds = read_words(file, "modes", cluster_settings_kind_name, SPOT_KINDS,
 			filter->kinds, &settings->is_my_kind);
-		filter->de_continents = read_words(file, "de_regions", continent_name,
+		filter->de_continents = read_words(file, "de_regions", cluster_settings_continent_name,
 			SPOT_CONTINENTS, filter->de_continents, NULL);
-		filter->dx_continents = read_words(file, "dx_regions", continent_name,
+		filter->dx_continents = read_words(file, "dx_regions", cluster_settings_continent_name,
 			SPOT_CONTINENTS, filter->dx_continents, NULL);
 		filter->de_zones = read_zones(file);
 		filter->is_logged_hidden =
@@ -201,15 +219,17 @@ int cluster_settings_save(const char *path, const struct cluster_settings *setti
 	int is_saved;
 
 	g_key_file_set_string(file, CLUSTER, "host", settings->host);
+	g_key_file_set_string(file, CLUSTER, "other", settings->other_host);
 	g_key_file_set_string(file, CLUSTER, "commands", settings->commands);
 	g_key_file_set_boolean(file, CLUSTER, "shown", settings->is_shown);
 	write_words(file, "bands", filter->bands, spot_band_name, SPOT_BANDS,
 		settings->is_my_band);
-	write_words(file, "modes", filter->kinds, kind_name, SPOT_KINDS, settings->is_my_kind);
-	write_words(file, "de_regions", filter->de_continents, continent_name,
+	write_words(file, "modes", filter->kinds, cluster_settings_kind_name, SPOT_KINDS,
+		settings->is_my_kind);
+	write_words(file, "de_regions", filter->de_continents, cluster_settings_continent_name,
 		SPOT_CONTINENTS, 0);
 	write_zones(file, filter->de_zones);
-	write_words(file, "dx_regions", filter->dx_continents, continent_name,
+	write_words(file, "dx_regions", filter->dx_continents, cluster_settings_continent_name,
 		SPOT_CONTINENTS, 0);
 	g_key_file_set_boolean(file, FILTER, "hide_logged", filter->is_logged_hidden);
 	g_key_file_set_integer(file, FILTER, "minutes", filter->oldest_s / SECONDS_A_MINUTE);
@@ -261,7 +281,7 @@ void cluster_settings_say(const struct spot_filter *filter, char *text, int room
 	if (filter->kinds != SPOT_ALL_KINDS) {
 		if (said->len > 0)
 			g_string_append_c(said, ' ');
-		add_words(said, filter->kinds, kind_name, SPOT_KINDS);
+		add_words(said, filter->kinds, cluster_settings_kind_name, SPOT_KINDS);
 	}
 	if (said->len == 0)
 		g_string_append(said, ALL);

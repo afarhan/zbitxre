@@ -15,11 +15,15 @@ struct cluster_window {
 	const char *(*value_of)(const char *control);
 	void (*tune_to)(const struct spot *spot);
 	void (*tab_chosen)(int is_dx);
+	void (*show_page)(const char *name);
+	const char *main_page;
 };
 
 GtkWidget *cluster_view_tabs_new(const struct cluster_window *window);
 GtkWidget *cluster_view_list_new(void);
+GtkWidget *cluster_view_page_new(void);
 void cluster_view_begin(void);
+void cluster_view_end(void);
 void cluster_view_set_scale(double scale);
 int cluster_view_is_shown(void);
 void cluster_view_took(const char *name, const char *value);

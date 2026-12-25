@@ -50,6 +50,7 @@ int main(void) {
 	char *inside = g_build_filename(folder, "zbitx", NULL);
 	char *path = g_build_filename(inside, "cluster.ini", NULL);
 	char zeros[ZEROS] = "";
+	char zones[32];
 	struct cluster_settings s;
 	struct cluster_settings again;
 	struct spot_filter filter;
@@ -61,6 +62,7 @@ int main(void) {
 	expect(is_as_without_a_file(&s), "with no file: no host, North America, half an hour");
 
 	g_strlcpy(s.host, "dxc.example.net:23", sizeof(s.host));
+	g_strlcpy(s.other_host, "192.168.1.9:8000", sizeof(s.other_host));
 	g_strlcpy(s.commands, "SET/FT8; SET/SKIMMER", sizeof(s.commands));
 	s.is_shown = 1;
 	s.is_my_kind = 1;
@@ -69,9 +71,13 @@ int main(void) {
 	s.filter.de_zones = SPOT_ZONE_BIT(5) | SPOT_ZONE_BIT(40);
 	s.filter.is_logged_hidden = 1;
 	s.filter.oldest_s = 600;
+	cluster_settings_say_zones(cluster_settings_read_zones("5, 3 41 x 0 4"), zones, sizeof(zones));
+	expect(!strcmp(zones, "3 4 5"), "typed zones are read, and what is no zone passed over");
+	expect(cluster_settings_read_zones("") == SPOT_ALL_ZONES, "no zones typed is all of them");
 	expect(cluster_settings_save(path, &s), "it is written, and its folder made");
 	cluster_settings_load(path, &again);
 	expect(!strcmp(again.host, s.host) && !strcmp(again.commands, s.commands)
+			&& !strcmp(again.other_host, s.other_host)
 			&& again.is_shown && again.is_my_kind && !again.is_my_band
 			&& !memcmp(&again.filter, &s.filter, sizeof(filter)),
 		"and read again it is the same");
