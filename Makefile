@@ -95,6 +95,9 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_rtp_microphone $(BUILD)/test_rtp_voip $(BUILD)/test_telephone $(BUILD)/test_cat \
 	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty \
 	$(BUILD)/test_countries $(BUILD)/test_spots
+# the link to a DX cluster is the window's, and is GLib's sockets. A radio
+# without GLib's headers has no window to build, and goes without this test
+GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo $(BUILD)/test_cluster_link)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -119,7 +122,7 @@ PANEL_DRIVE  = /media/$(USER)/RPI-RP2
 
 all: $(HOST_TESTS) $(RADIO_TESTS) $(TOOLS) $(REMOTE) data/cw.mc data/jtty.mc
 
-check: $(HOST_TESTS) data/cw.mc data/jtty.mc
+check: $(HOST_TESTS) $(GLIB_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_si5351_math
 	$(BUILD)/test_am
 	$(BUILD)/test_link
@@ -149,6 +152,7 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_jtty
 	$(BUILD)/test_countries
 	$(BUILD)/test_spots
+	$(GLIB_TESTS)
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
@@ -401,6 +405,11 @@ $(BUILD)/test_spots: tests/test_spots.c clients/gtk/spots.c clients/gtk/spots.h 
 		clients/gtk/countries.c clients/gtk/countries.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iclients/gtk -o $@ tests/test_spots.c clients/gtk/spots.c \
 		clients/gtk/countries.c
+
+$(BUILD)/test_cluster_link: tests/test_cluster_link.c clients/gtk/cluster_link.c \
+		clients/gtk/cluster_link.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
+		tests/test_cluster_link.c clients/gtk/cluster_link.c $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
