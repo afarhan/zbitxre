@@ -93,7 +93,8 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_ft8_qso $(BUILD)/test_cw_decoder $(BUILD)/test_logger \
 	$(BUILD)/test_sbitxv3 $(BUILD)/test_sha256 $(BUILD)/test_rtp_audio \
 	$(BUILD)/test_rtp_microphone $(BUILD)/test_rtp_voip $(BUILD)/test_telephone $(BUILD)/test_cat \
-	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty
+	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty \
+	$(BUILD)/test_countries $(BUILD)/test_spots
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -146,6 +147,8 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rade_codec
 	$(BUILD)/test_rade
 	$(BUILD)/test_jtty
+	$(BUILD)/test_countries
+	$(BUILD)/test_spots
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
@@ -389,6 +392,15 @@ $(BUILD)/test_rtp_microphone: tests/test_rtp_microphone.c rtp_microphone.c rtp_m
 $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_microphone.c \
 		rtp_microphone.h rtp_audio.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
+
+$(BUILD)/test_countries: tests/test_countries.c clients/gtk/countries.c \
+		clients/gtk/countries.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk -o $@ tests/test_countries.c clients/gtk/countries.c
+
+$(BUILD)/test_spots: tests/test_spots.c clients/gtk/spots.c clients/gtk/spots.h \
+		clients/gtk/countries.c clients/gtk/countries.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk -o $@ tests/test_spots.c clients/gtk/spots.c \
+		clients/gtk/countries.c
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
