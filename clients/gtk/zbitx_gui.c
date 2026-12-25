@@ -87,8 +87,10 @@
 //           power to show; under it the graph, 64
 //           high, and the waterfall, 112. The span is in the graph's top
 //           left corner
-//           on the right, 144 wide: the list, down to the foot of the
-//           window, five rows
+//           on the right, 144 wide: two tabs, 24 high, and under them the
+//           list, down to the foot of the window, four rows and a half;
+//           or in its place, by the tab DX, a DX cluster's spots, which
+//           cluster_view.c describes
 //   y 288   six places under the waterfall for the mode's own
 //
 // The top row is the frequency and the radio's core controls. Whatever
@@ -502,6 +504,7 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "cluster_view.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -537,7 +540,7 @@
 #define FREQ_LEFT 96
 #define FREQ_WIDTH 96
 #define WHEEL_LEFT LIST_LEFT
-#define WHEEL_TOP MIDDLE_TOP
+#define WHEEL_TOP (MIDDLE_TOP + TABS_HEIGHT)
 #define WHEEL_SIZE 144
 #define WHEEL_MARGIN 8
 #define WHEEL_HUB_SHARE 0.32
@@ -561,7 +564,10 @@
 #define METER_WIDTH 112
 #define LIST_LEFT 336
 #define LIST_WIDTH 144
-#define LIST_HEIGHT (PANEL_HEIGHT - MIDDLE_TOP)
+// over the list, the tabs that put the DX cluster's spots in its place
+#define TABS_HEIGHT 24
+#define LIST_TOP (MIDDLE_TOP + TABS_HEIGHT)
+#define LIST_HEIGHT (PANEL_HEIGHT - LIST_TOP)
 #define FOOTER_TOP 288
 #define FOOTER_TILES 6
 #define BANDS 9
@@ -1585,6 +1591,7 @@ static void show_values(void) {
 	gtk_widget_set_visible(bins_scroller, is_jtty());
 	show_bins();
 	gtk_widget_queue_draw(spectrum_area);
+	cluster_view_radio_changed();
 }
 
 static void send_line(const char *name, const char *value) {
@@ -2110,6 +2117,7 @@ static void handle_line(const char *name, char *value) {
 
 	// the logbook's window takes what is its own of every line
 	logbook_window_took(name, value);
+	cluster_view_took(name, value);
 	if (!strcmp(name, "LOG") || !strcmp(name, "LOG_LIST"))
 		return;
 
@@ -2690,7 +2698,9 @@ static gboolean on_frequency_click(GtkWidget *widget, GdkEventButton *event, gpo
 	(void)event;
 	(void)unused;
 	focus = ON_FREQUENCY;
-	show_wheel(!gtk_widget_get_visible(wheel_area));
+	// the wheel is not dropped over the cluster's spots
+	if (!cluster_view_is_shown())
+		show_wheel(!gtk_widget_get_visible(wheel_area));
 	show_values();
 	return TRUE;
 }
@@ -5001,6 +5011,7 @@ static gboolean lay_out_again(gpointer unused) {
 	if (scale_across < scale)
 		scale = scale_across;
 	load_style();
+	cluster_view_set_scale(scale);
 	place_wheel();
 	for (i = 0; i < PLACED_MAX; i++) {
 		if (placed[i].widget != NULL)
@@ -5194,7 +5205,59 @@ static void create_list(void) {
 	// drawn over the values at their right ends
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(list_scroller), FALSE);
 	gtk_container_add(GTK_CONTAINER(list_scroller), list);
-	put(list_scroller, LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, LIST_HEIGHT);
+	put(list_scroller, LIST_LEFT, LIST_TOP, LIST_WIDTH, LIST_HEIGHT);
+}
+
+/* the DX cluster's spots, cluster_view.c, in the place of the list */
+
+// a spot was tapped. The frequency goes before the mode: the radio keeps the
+// mode it is in for the band it leaves. OFFSET goes to NORM, so that a SPLIT
+// or a RIT for the last station is not left to send on the wrong frequency
+static void tune_to_spot(const struct spot *spot) {
+	struct known *offset = find_known("OFFSET");
+	struct spot_tuning tuning;
+	char text[LINE_MAX_LENGTH];
+
+	if (!strcmp(value_of("TX"), "ON") || !strcmp(value_of("VOIP_TX"), "ON")) {
+		show_status("transmitting: not tuned to the spot");
+		return;
+	}
+	spot_tune(spot, &tuning);
+	dial_hz = tuning.hz;
+	if (offset != NULL && !is_offset("NORM")) {
+		snprintf(offset->value, CONTROL_VALUE_MAX, "NORM");
+		apply_own(offset);
+	} else
+		send_frequency();
+	if (strcmp(value_of("MODE"), tuning.mode))
+		set_and_send("MODE", tuning.mode);
+	focus = ON_FREQUENCY;
+	show_values();
+	snprintf(text, sizeof(text), "%s  %s", spot->dx, spot->comment);
+	if (!tuning.has_the_mode)
+		snprintf(text, sizeof(text), "%s  %s mode is not the radio's: in USB", spot->dx,
+			spot->mode);
+	show_status(text);
+}
+
+// a control that is no longer to be seen is not left for the knob to change
+static void on_tab_chosen(int is_dx) {
+	gtk_widget_set_visible(list_scroller, !is_dx);
+	if (is_dx)
+		show_wheel(0);
+	if (is_dx && focus != ON_FREQUENCY && rows[focus].place == IN_LIST) {
+		focus = ON_FREQUENCY;
+		show_values();
+	}
+}
+
+static void create_cluster(void) {
+	static const struct cluster_window window = {
+		send_line, value_of, tune_to_spot, on_tab_chosen,
+	};
+
+	put(cluster_view_tabs_new(&window), LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, TABS_HEIGHT);
+	put(cluster_view_list_new(), LIST_LEFT, LIST_TOP, LIST_WIDTH, LIST_HEIGHT);
 }
 
 static GtkWidget *key_new(const char *text, GCallback pressed, gpointer data) {
@@ -5348,6 +5411,7 @@ static GtkWidget *create_window(void) {
 	create_buttons();
 	create_middle();
 	create_list();
+	create_cluster();
 	create_wheel();
 	create_cw_keys();
 	create_jtty_keys();
@@ -5410,6 +5474,7 @@ int main(int argc, char **argv) {
 	window = create_window();
 	gtk_widget_show_all(window);
 	show_values();
+	cluster_view_begin();
 
 	g_timeout_add(CLOCK_SHOWN_EVERY_MS, show_clock, NULL);
 	open_knobs();

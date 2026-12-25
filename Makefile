@@ -97,7 +97,8 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_countries $(BUILD)/test_spots
 # the link to a DX cluster is the window's, and is GLib's sockets. A radio
 # without GLib's headers has no window to build, and goes without this test
-GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo $(BUILD)/test_cluster_link)
+GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo \
+	$(BUILD)/test_cluster_link $(BUILD)/test_cluster_settings)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -152,7 +153,7 @@ check: $(HOST_TESTS) $(GLIB_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_jtty
 	$(BUILD)/test_countries
 	$(BUILD)/test_spots
-	$(GLIB_TESTS)
+	for t in $(GLIB_TESTS); do $$t || exit 1; done
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
@@ -359,11 +360,16 @@ gui: $(GUI)
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
+CLUSTER_PARTS = clients/gtk/cluster_view.c clients/gtk/cluster_settings.c \
+	clients/gtk/cluster_link.c clients/gtk/spots.c clients/gtk/countries.c
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
+	$(CLUSTER_PARTS) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
+		clients/gtk/cluster_view.h clients/gtk/cluster_settings.h clients/gtk/cluster_link.h \
+		clients/gtk/spots.h clients/gtk/countries.h \
 		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
@@ -410,6 +416,14 @@ $(BUILD)/test_cluster_link: tests/test_cluster_link.c clients/gtk/cluster_link.c
 		clients/gtk/cluster_link.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
 		tests/test_cluster_link.c clients/gtk/cluster_link.c $$(pkg-config --libs gio-2.0)
+
+$(BUILD)/test_cluster_settings: tests/test_cluster_settings.c \
+		clients/gtk/cluster_settings.c clients/gtk/cluster_settings.h \
+		clients/gtk/cluster_link.h clients/gtk/spots.c clients/gtk/spots.h \
+		clients/gtk/countries.c clients/gtk/countries.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
+		tests/test_cluster_settings.c clients/gtk/cluster_settings.c \
+		clients/gtk/spots.c clients/gtk/countries.c $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
