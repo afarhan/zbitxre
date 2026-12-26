@@ -90,6 +90,29 @@ static void check_lines(void) {
 		"nor one with a callsign longer than any");
 }
 
+static void check_list(void) {
+	int64_t at_1432 = MIDNIGHT + 14 * HOUR + 32 * MINUTE;
+
+	printf(" the last spots, listed\n");
+	expect(reads("  14025.0 JA1ABC      25-Dec-2026 1432Z CW 23 dB 25 WPM       <W3LPL-#>")
+			&& is_spot("JA1ABC", "W3LPL", 14025000, "CW 23 dB 25 WPM", at_1432)
+			&& spot.is_from_list && spot.kind == SPOT_CW, "as DXSpider writes it");
+	expect(reads("14195.0  ZL2XX  24-Dec-2026 2350Z  a <b> c  <K1ABC> MA\r\n")
+			&& is_spot("ZL2XX", "K1ABC", 14195000, "a <b> c", MIDNIGHT - 10 * MINUTE),
+		"yesterday's, with a state after it");
+	expect(reads("K1ABC de X 25-Dec 1435Z > 7012.3 F/DL1ABC 25-dec-2026 1432Z <K1ABC>")
+			&& is_spot("F/DL1ABC", "K1ABC", 7012300, "", at_1432), "after a prompt");
+	expect(reads("14195.0 ZL2XX 29-Feb-2024 0000Z <K1ABC>") && spot.at_s == 1709164800,
+		"on a leap year's day");
+	expect(!reads("14195.0 ZL2XX 29-Feb-2026 0000Z <K1ABC>"), "and not in another year");
+	expect(!reads("14195.0 ZL2XX 26-Dec-2026 1432Z <K1ABC>"), "nor tomorrow's");
+	expect(!reads("14195.0 ZL2XX 25-Dec-2026 1432Z up 5"), "nor with nobody who heard it");
+	expect(!reads("14195.0 ZL2XX 25-Dec-2026 1432Z"), "nor one that ends at the time");
+	expect(!reads("14195.0 ZL2XX 25-Dec-2026"), "nor at the date");
+	expect(!reads("ZL2XX 25-Dec-2026 1432Z <K1ABC>"), "nor without a frequency");
+	expect(!reads("Last login 25-Dec-2026 1432Z from <somewhere>"), "nor a greeting with a date");
+}
+
 static void check_times(void) {
 	printf(" the time\n");
 	expect(reads("DX de K1ABC: 14195.0 ZL2XX 2350Z")
@@ -239,6 +262,45 @@ static void check_filters(void) {
 		"of more than are kept, the newest are");
 }
 
+static int is_order(const char *wanted) {
+	const struct spot *shown[SHOWN_MOST];
+	struct spot_filter filter;
+	char order[LINE_MOST] = "";
+	int count;
+	int i;
+
+	spots_filter_none(&filter);
+	count = spots_shown(&filter, NOW, shown, SHOWN_MOST);
+	for (i = 0; i < count; i++) {
+		strcat(order, shown[i]->dx);
+		strcat(order, " ");
+	}
+	return !strcmp(order, wanted);
+}
+
+static void check_order(void) {
+	char line[LINE_MOST];
+	int i;
+
+	printf(" the last spots among the others\n");
+	spots_forget();
+	add("DX de K1ABC: 14195.0 A1LIVE 1434Z");
+	add("14195.0 A2NEW 25-Dec-2026 1433Z <K1ABC>");
+	add("DX de K1ABC: 14195.0 A3LIVE 1433Z");
+	add("14195.0 A4SAME 25-Dec-2026 1433Z <K1ABC>");
+	add("14195.0 A1LIVE 25-Dec-2026 1434Z <K1ABC>");
+	add("14195.0 A5OLD 25-Dec-2026 1400Z <K1ABC>");
+	expect(is_order("A3LIVE A1LIVE A2NEW A4SAME A5OLD "),
+		"each is put by its time, and one that came already is not kept twice");
+	for (i = 0; i < SPOTS_KEPT; i++) {
+		snprintf(line, sizeof(line), "DX de K1ABC: 14195.0 ZL%dX 1434Z", i);
+		add(line);
+	}
+	reads("14195.0 A6OLD 25-Dec-2026 1300Z <K1ABC>");
+	expect(!spots_add(&spot), "with no room left, an old one is let go");
+	spots_forget();
+}
+
 static enum spot_logged logged(const char *khz, const char *dx, const char *comment) {
 	char line[LINE_MOST];
 
@@ -297,10 +359,12 @@ int main(void) {
 	unlink(path);
 
 	check_lines();
+	check_list();
 	check_times();
 	check_modes();
 	check_tuning();
 	check_filters();
+	check_order();
 	check_log();
 
 	if (checks_failed) {

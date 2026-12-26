@@ -22,6 +22,16 @@
 // A line has the hour and the minute and no date: it is the latest such
 // time that is not yet to come, give or take a clock that is a little fast.
 //
+// A cluster asked for its last spots gives them in another form, the newest
+// first, with the date, and who heard it at the end:
+//
+//      14025.0 JA1ABC      26-Dec-2026 1432Z CW 23 dB               <W3LPL>
+//
+// That is how DXSpider's Spot.pm writes it, and the others much the same. It
+// is known by its date and time, which no greeting has after a frequency and
+// a callsign. Such a spot is put among those already kept by its time, since
+// it is older than what came before it; the others are kept as they came.
+//
 // THE MODE
 //
 // A spot does not say its mode. It is had from, in this order:
@@ -91,6 +101,9 @@
 #define HOURS_A_DAY 24
 #define MINUTES_AN_HOUR 60
 #define CLOCK_FAST_AT_MOST_S 600
+#define DAYS_A_YEAR 365
+#define FIRST_YEAR 1970
+#define LAST_YEAR 2199
 #define LOG_AT_FIRST 256
 #define PHONE "PHONE"
 #define FT8 "FT8"
@@ -377,6 +390,100 @@ static void trim(char *text) {
 		text[--length] = 0;
 }
 
+static void finish_spot(struct spot *spot, char *comment) {
+	trim(comment);
+	snprintf(spot->comment, sizeof(spot->comment), "%.*s", SPOT_COMMENT_ROOM - 1, comment);
+	if (!read_mode(spot))
+		guess_mode(spot);
+	find_place(spot->dx, &spot->dx_place);
+	find_place(spot->de, &spot->de_place);
+}
+
+static int read_stations(struct spot *spot, const char *khz, const char *dx, char *de) {
+	memset(spot, 0, sizeof(*spot));
+	de[strcspn(de, "-")] = 0;
+	spot->hz = read_decimal(khz, KHZ_PLACES);
+	spot->band = spot_band_of(spot->hz);
+	return spot->band != SPOT_NO_BAND && take_callsign(spot->de, de)
+		&& take_callsign(spot->dx, dx);
+}
+
+static int is_leap(int year) {
+	return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+// 26-Dec-2026 as the seconds at which it began, or -1. The months are the
+// clusters', in English whatever the desktop's language
+static int64_t read_date(const char *word) {
+	static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	static const int lengths[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	char month[4];
+	int64_t days = 0;
+	int day;
+	int year;
+	int end = 0;
+	int length;
+	int i;
+
+	if (sscanf(word, "%2d-%3[A-Za-z]-%4d%n", &day, month, &year, &end) != 3
+			|| word[end] != 0 || year < FIRST_YEAR || year > LAST_YEAR)
+		return -1;
+	for (i = FIRST_YEAR; i < year; i++)
+		days += DAYS_A_YEAR + is_leap(i);
+	for (i = 0; i < 12; i++) {
+		length = lengths[i];
+		if (i == 1)
+			length += is_leap(year);
+		if (!strcasecmp(month, months[i])) {
+			if (day < 1 || day > length)
+				return -1;
+			return (days + day - 1) * SECONDS_A_DAY;
+		}
+		days += length;
+	}
+	return -1;
+}
+
+// what is before the frequency, such as a prompt, is passed over
+static int read_from_list(char *text, int64_t now_s, struct spot *spot) {
+	char *at = text;
+	char *khz = NULL;
+	char *dx = NULL;
+	char *word;
+	char *time;
+	char *de;
+	int64_t day_s = -1;
+
+	while (day_s < 0) {
+		word = next_word(&at);
+		if (word == NULL)
+			return 0;
+		day_s = read_date(word);
+		if (day_s >= 0)
+			break;
+		khz = dx;
+		dx = word;
+	}
+	time = next_word(&at);
+	de = strrchr(at, '<');
+	if (khz == NULL || time == NULL || !is_time(time) || de == NULL)
+		return 0;
+	*de++ = 0;
+	de[strcspn(de, "> ")] = 0;
+	if (!read_stations(spot, khz, dx, de))
+		return 0;
+	spot->at_s = day_s + atoi(time) / 100 * SECONDS_AN_HOUR
+		+ atoi(time) % 100 * SECONDS_A_MINUTE;
+	if (spot->at_s > now_s + CLOCK_FAST_AT_MOST_S)
+		return 0;
+	spot->is_from_list = 1;
+	while (*at == ' ')
+		at++;
+	finish_spot(spot, at);
+	return 1;
+}
+
 int spot_read(const char *line, int64_t now_s, struct spot *spot) {
 	char text[LINE_ROOM];
 	char *at = text;
@@ -389,7 +496,7 @@ int spot_read(const char *line, int64_t now_s, struct spot *spot) {
 	while (*at == ' ')
 		at++;
 	if (strncasecmp(at, SPOT_BEGINS, strlen(SPOT_BEGINS)))
-		return 0;
+		return read_from_list(at, now_s, spot);
 	at += strlen(SPOT_BEGINS);
 	while (*at == ' ')
 		at++;
@@ -402,15 +509,7 @@ int spot_read(const char *line, int64_t now_s, struct spot *spot) {
 	if (khz != NULL && !strcmp(khz, ":"))
 		khz = next_word(&at);
 	dx = next_word(&at);
-	if (khz == NULL || dx == NULL)
-		return 0;
-
-	memset(spot, 0, sizeof(*spot));
-	de[strcspn(de, "-")] = 0;
-	spot->hz = read_decimal(khz, KHZ_PLACES);
-	spot->band = spot_band_of(spot->hz);
-	if (spot->band == SPOT_NO_BAND || !take_callsign(spot->de, de)
-			|| !take_callsign(spot->dx, dx))
+	if (khz == NULL || dx == NULL || !read_stations(spot, khz, dx, de))
 		return 0;
 
 	while (*at == ' ')
@@ -421,12 +520,7 @@ int spot_read(const char *line, int64_t now_s, struct spot *spot) {
 		spot->at_s = time_of(time, now_s);
 		*time = 0;
 	}
-	trim(at);
-	snprintf(spot->comment, sizeof(spot->comment), "%.*s", SPOT_COMMENT_ROOM - 1, at);
-	if (!read_mode(spot))
-		guess_mode(spot);
-	find_place(spot->dx, &spot->dx_place);
-	find_place(spot->de, &spot->de_place);
+	finish_spot(spot, at);
 	return 1;
 }
 
@@ -456,7 +550,7 @@ void spot_tune(const struct spot *spot, struct spot_tuning *tuning) {
 
 /* the spots that are kept, and those that are shown */
 
-static const struct spot *spot_at(int back) {
+static struct spot *spot_at(int back) {
 	return &kept[(next_place - 1 - back + 2 * SPOTS_KEPT) % SPOTS_KEPT];
 }
 
@@ -473,13 +567,31 @@ static int is_kept(const struct spot *spot) {
 	return 0;
 }
 
+// those of a list come the newest first, so of two at the same minute the
+// one that comes later goes under
+static void put_by_time(void) {
+	struct spot moved;
+	int i;
+
+	for (i = 0; i + 1 < kept_count && spot_at(i + 1)->at_s >= spot_at(i)->at_s; i++) {
+		moved = *spot_at(i);
+		*spot_at(i) = *spot_at(i + 1);
+		*spot_at(i + 1) = moved;
+	}
+}
+
 int spots_add(const struct spot *spot) {
 	if (is_kept(spot))
+		return 0;
+	if (spot->is_from_list && kept_count == SPOTS_KEPT
+			&& spot->at_s <= spot_at(kept_count - 1)->at_s)
 		return 0;
 	kept[next_place] = *spot;
 	next_place = (next_place + 1) % SPOTS_KEPT;
 	if (kept_count < SPOTS_KEPT)
 		kept_count++;
+	if (spot->is_from_list)
+		put_by_time();
 	return 1;
 }
 
@@ -519,7 +631,7 @@ static int is_wanted(const struct spot *spot, const struct spot_filter *filter, 
 	return !filter->is_logged_hidden || spots_log_has(spot) != SPOT_LOGGED_HERE;
 }
 
-// the newest first, in the order they came
+// the newest first
 int spots_shown(const struct spot_filter *filter, int64_t now_s,
 		const struct spot **shown, int room) {
 	const struct spot *spot;

@@ -10,11 +10,13 @@ It listens on the loopback address alone, port 7300 unless another is given;
 in ~/.config/zbitx/cluster.ini the host is then 127.0.0.1:7300. It asks for a
 callsign as AR-Cluster does, sends the spots below at once, with times a
 minute apart up to now, and then one of them again every few seconds, or none
-if the seconds are 0. What it is sent is printed. The stations are made up.
+if the seconds are 0. Asked for SH/DX/100 it lists six older ones, a quarter of
+an hour apart, in the form DXSpider has for it. What it is sent is printed. The stations are made up.
 """
 
 import socketserver
 import sys
+import threading
 import time
 
 SPOTS = [
@@ -40,6 +42,22 @@ def spot_line(spot, at):
         de + ":", khz, dx, comment[:30], time.strftime("%H%M", time.gmtime(at)))
 
 
+LISTED = [
+    ("K3LR", 14010.0, "OLD1AA", "CW listed"),
+    ("N5XX", 14260.0, "OLD2BB", "listed 59"),
+    ("W7XX", 7025.0, "OLD3CC", ""),
+    ("DL1ABC", 14240.0, "OLD4DD", "listed by DL"),
+    ("W2XX", 7150.0, "OLD5EE", "tnx"),
+    ("K1XX", 21300.0, "OLD6FF", "loud"),
+]
+
+
+def listed_line(spot, at):
+    de, khz, dx, comment = spot
+    when = time.strftime("%d-%b-%Y %H%MZ", time.gmtime(at))
+    return "%9.1f %-11s %s %-30s<%s>\r\n" % (khz, dx, when, comment, de)
+
+
 class Caller(socketserver.StreamRequestHandler):
     def handle(self):
         self.wfile.write(b"This is a pretend cluster.\r\nPlease enter your call: ")
@@ -48,11 +66,20 @@ class Caller(socketserver.StreamRequestHandler):
         now = time.time()
         for i, spot in enumerate(SPOTS):
             self.wfile.write(spot_line(spot, now - 60 * (len(SPOTS) - i)).encode())
+        threading.Thread(target=self.answer, daemon=True).start()
         turn = 0
         while True:
             time.sleep(self.server.every_s or 3600)
             self.wfile.write(spot_line(SPOTS[turn % len(SPOTS)], time.time()).encode())
             turn += 1
+
+    def answer(self):
+        for line in self.rfile:
+            said = line.decode("ascii", "replace").strip()
+            print("asked:", said, flush=True)
+            if said.upper() == "SH/DX/100":
+                for i, spot in enumerate(LISTED):
+                    self.wfile.write(listed_line(spot, time.time() - 900 * i - 780).encode())
 
 
 class Cluster(socketserver.ThreadingTCPServer):

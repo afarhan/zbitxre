@@ -27,7 +27,16 @@
 // After the callsign come the owner's own commands, such as SET/FT8, with
 // ";" between them, a second apart. They are sent again at each login, so
 // one that would send a spot or an announcement, to every cluster in the
-// world, is not sent. Nothing else is ever sent but an empty line, below.
+// world, is not sent.
+//
+// Then it is asked for its last hundred spots, as KK4DAS wished on 26
+// December 2026, so that there is something to see at once, and so that what
+// was missed while a link was lost is made good. It is SH/DX/100 with a "/"
+// because to CC Cluster SH/DX 100 is a band; AR-Cluster has the same form,
+// and DXSpider takes it for its own. One that does not know it says so in a
+// line that is no spot, and nothing is lost.
+//
+// Nothing else is ever sent but an empty line, below.
 //
 // WHEN IT IS LOST
 //
@@ -72,6 +81,7 @@
 #define SAID_ROOM 400
 #define LINE_END "\r\n"
 #define SPOT_BEGINS "DX de "
+#define LAST_SPOTS "SH/DX/100"
 
 // telnet's commands
 #define IAC 255
@@ -101,6 +111,7 @@ static int silent_looks;
 static int wait_ms;
 static gint64 on_since_us;
 static const char *next_command;
+static int is_list_asked;
 
 static char line[CLUSTER_LINE_ROOM];
 static int line_length;
@@ -200,7 +211,11 @@ static gboolean on_time_for_command(gpointer unused) {
 			continue;
 		if (send_text(command))
 			step_timer = after(COMMAND_EVERY_MS, on_time_for_command);
-		break;
+		return G_SOURCE_REMOVE;
+	}
+	if (!is_list_asked) {
+		is_list_asked = 1;
+		send_text(LAST_SPOTS);
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -214,6 +229,7 @@ static gboolean on_settled(gpointer unused) {
 	step_timer = 0;
 	on_since_us = g_get_monotonic_time();
 	next_command = commands;
+	is_list_asked = 0;
 	say(CLUSTER_ON, host);
 	if (run == this_run)
 		on_time_for_command(NULL);

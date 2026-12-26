@@ -47,6 +47,8 @@ struct spot {
 	struct spot_place de_place;
 	// seconds since 1970, UTC
 	int64_t at_s;
+	// from a list of what was spotted before, and not as it was spotted
+	int is_from_list;
 };
 
 struct spot_filter {

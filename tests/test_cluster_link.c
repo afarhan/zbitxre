@@ -165,9 +165,10 @@ static void check_login(void) {
 		"the callsign is given when asked for, with no line end after the question");
 	send("Hello " CALL "\r\n");
 	expect(is_in(CLUSTER_ON), "it is then connected");
-	expect(comes(heard, "set/skimmer\r\n")
-			&& !strcmp(heard, CALL "\r\nSET/FT8\r\nset/skimmer\r\n"),
-		"the owner's commands are sent, and no spot or announcement");
+	expect(comes(heard, "SH/DX/100\r\n")
+			&& !strcmp(heard, CALL "\r\nSET/FT8\r\nset/skimmer\r\nSH/DX/100\r\n"),
+		"the owner's commands are sent, and no spot or announcement, and then "
+		"the last spots are asked for");
 }
 
 static void check_lines(void) {
@@ -242,7 +243,7 @@ static void check_silence(void) {
 	printf(" silence\n");
 	begin("", HURRY_SILENCE);
 	send("login: ");
-	expect(comes(heard, CALL "\r\n\r\n"), "after a long silence an empty line is sent");
+	expect(comes(heard, CALL "\r\nSH/DX/100\r\n\r\n"), "after a long silence an empty line is sent");
 	send("prompt >\r\n");
 	pass(A_MOMENT_US / 3);
 	expect(cluster_link_state() == CLUSTER_ON, "answered, the link stays");
