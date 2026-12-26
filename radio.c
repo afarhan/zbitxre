@@ -265,14 +265,18 @@ static void select_modem(const char *mode) {
 // that is heard is the AGC at full gain on what little leaks through. And
 // the core moves the oscillator by CW's pitch only when the mode is set;
 // so the mode is set again after the modem has set the pitch.
+static void put_in_mode(const char *mode) {
+	core_request("r1:mode", mode);
+	select_modem(mode);
+	core_request("r1:mode", mode);
+}
+
 static int apply_mode(struct control *c, const char *value, char *why, int room) {
 	(void)c;
 	(void)why;
 	(void)room;
 	stop_transmitting();
-	core_request("r1:mode", value);
-	select_modem(value);
-	core_request("r1:mode", value);
+	put_in_mode(value);
 	return 0;
 }
 
@@ -291,11 +295,12 @@ static int apply_freq(struct control *c, const char *value, char *why, int room)
 	core_request("r1:freq", value);
 	// RADE1, RADE2 and VOIP are on the sideband of the band, which the
 	// core chooses when it is asked for the mode: it is asked again when
-	// the frequency has crossed from the one to the other
+	// the frequency has crossed from the one to the other. The filter has to
+	// follow, as above: it did not, and RADE1 chosen on 20 m was deaf on 40
 	if ((!strcmp(control_get("MODE"), "RADE1") || !strcmp(control_get("MODE"), "RADE2")
 			|| !strcmp(control_get("MODE"), "VOIP"))
 			&& was_lower != (atoi(value) < SIDEBAND_CHANGES_AT_HZ))
-		core_request("r1:mode", control_get("MODE"));
+		put_in_mode(control_get("MODE"));
 	return 0;
 }
 

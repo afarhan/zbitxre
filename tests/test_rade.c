@@ -273,6 +273,13 @@ static void test_mode(const char *mode, const int16_t *speech) {
 	control_set("FREQ", "7180000", ORIGIN_NONE, why, sizeof(why));
 	one_block(silence, silence, to_speaker, to_transmitter);
 	expect(rx_list->mode == MODE_LSB, "and on the lower at 7 MHz");
+	// and when it is chosen there, not only when it is tuned there. It is
+	// then tuned back, and has to hear what follows: the receiver's filter
+	// was left on the sideband the mode had been chosen on
+	control_set("MODE", "USB", ORIGIN_NONE, why, sizeof(why));
+	control_set("MODE", mode, ORIGIN_NONE, why, sizeof(why));
+	one_block(silence, silence, to_speaker, to_transmitter);
+	expect(rx_list->mode == MODE_LSB, "and the same when the mode is chosen there");
 	control_set("FREQ", "14236000", ORIGIN_NONE, why, sizeof(why));
 
 	transmitted = calloc(blocks_most * BLOCK, sizeof(int32_t));
