@@ -1025,12 +1025,13 @@ static void show_passband(){
 			high_hz = -VOICE_LOW_HZ;
 		}
 	}
-	//RADE1's and RADE2's passband is fixed, and on the band's sideband,
-	//the lower below 10 MHz, as speech's is
+	//RADE1's and RADE2's passband is fixed. RADE1's is on the band's
+	//sideband, the lower below 10 MHz, as speech's is, and RADE2's always
+	//on the upper
 	if (!strcmp(mode, "RADE1") || !strcmp(mode, "RADE2")){
 		low_hz = 250;
 		high_hz = 2750;
-		if (controls_find("FREQ") != NULL) {
+		if (!strcmp(mode, "RADE1") && controls_find("FREQ") != NULL) {
 			char hz[CONTROL_TEXT_MAX];
 
 			controls_value_text(controls_find("FREQ"), hz, sizeof(hz));

@@ -272,7 +272,19 @@ static void test_mode(const char *mode, const int16_t *speech) {
 	expect(rx_list->mode == MODE_USB, "it is on the upper sideband at 14 MHz");
 	control_set("FREQ", "7180000", ORIGIN_NONE, why, sizeof(why));
 	one_block(silence, silence, to_speaker, to_transmitter);
-	expect(rx_list->mode == MODE_LSB, "and on the lower at 7 MHz");
+	if (!strcmp(mode, "RADE2")) {
+		expect(rx_list->mode == MODE_USB && tx_list->mode == MODE_USB,
+			"and at 7 MHz too, as FreeDV asks");
+		// and when it is chosen there, not only when it is tuned there
+		control_set("MODE", "USB", ORIGIN_NONE, why, sizeof(why));
+		control_set("MODE", mode, ORIGIN_NONE, why, sizeof(why));
+		one_block(silence, silence, to_speaker, to_transmitter);
+		expect(rx_list->mode == MODE_USB && tx_list->mode == MODE_USB,
+			"and the same when the mode is chosen there");
+	}
+	else
+		expect(rx_list->mode == MODE_LSB && tx_list->mode == MODE_LSB,
+			"and on the lower at 7 MHz");
 	control_set("FREQ", "14236000", ORIGIN_NONE, why, sizeof(why));
 
 	transmitted = calloc(blocks_most * BLOCK, sizeof(int32_t));

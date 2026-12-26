@@ -157,7 +157,12 @@ is set from the network, or from SET on the panel.
 
 RADE is FreeDV's digital voice made with machine learning: speech that
 sounds natural down to a low signal to noise ratio. RADE1 is the first
-version, RADE2 the second; both ends of a contact must use the same one.
+version, RADE2 the second; both ends of a contact must use the same one, and
+the one does not decode the other. Stations with FreeDV 3.0 use RADE2, and
+those with FreeDV 2 use RADE1.
+
+RADE2 is on the upper sideband on every band, as FreeDV asks. RADE1 is on the
+upper from 10 MHz and on the lower below, as speech is.
 
 You talk as in USB, with the PTT or **TX** and **RX**, and **MIC** on the
 bottom row. The list has **SQUELCH**: ON keeps the speaker silent while no
