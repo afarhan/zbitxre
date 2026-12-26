@@ -177,7 +177,8 @@
 // the graph is not the spectrum, of which there is none, but the envelope
 // of what is being sent, as an oscilloscope shows it and as zbitxv2 drew
 // it: the radio sends it in the spectrum's place, a fifth of a second
-// across, and the waterfall stays as it was. The dial is then the power,
+// across, and the waterfall stays as it was. It sends the microphone's in the
+// same way while a voice clip is recorded. The dial is then the power,
 // nought to a hundred watts, marked at 0, 50 and 100; under it are the
 // power and the SWR in figures, "25W 1.3", and a bar that is the SWR, from
 // nought to 4.5: green to 1.5, yellow to 3 and red above. The author asked for the two there; they were written at

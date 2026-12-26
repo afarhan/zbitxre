@@ -559,6 +559,10 @@ second. They are in the order the core keeps them, which goes round in a
 ring: the newest point is somewhere in the line, and the oldest follows it.
 The source does not mark where the newest point is.
 
+While `CLIP` is `REC` the same line comes, with `TX` `OFF`: the envelope of
+the speech being recorded, to the scale it would have if it were sent in USB
+or LSB. A client that draws what it is sent need do nothing about it.
+
 ---
 
 ## 6. Sound

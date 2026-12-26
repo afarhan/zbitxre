@@ -338,6 +338,8 @@
 #define MODULATION_POINTS (MOD_MAX / 2)
 #define MODULATION_FULL_SCALE 50
 #define MODULATION_HIGHEST 255
+_Static_assert(RECORDER_ENVELOPE_POINTS == MODULATION_POINTS,
+	"a clip's envelope has as many points as the transmitter's");
 // the panel is sent the envelope as often as the clients are
 #define MODULATION_EVERY_MS 100
 
@@ -970,8 +972,14 @@ static void spectrum_line_fill(void) {
 	}
 }
 
-// the envelope of what is being sent, for the clients and the panel to
-// draw where the spectrum was: of each half millisecond's least and
+// whether the envelope is shown and not the spectrum: while the radio
+// transmits, and while a voice clip is taken from the microphone
+static int is_envelope_shown(void) {
+	return !strcmp(control_get("TX"), "ON") || recorder_is_taking_clip();
+}
+
+// the envelope of what is being sent, or of the clip being taken, for the
+// clients and the panel to draw where the spectrum was: of each half millisecond's least and
 // greatest, the one further from zero, with 255 for the top of zbitxv2's
 // picture and for anything over it
 static void modulation_line_fill(void) {
@@ -980,6 +988,10 @@ static void modulation_line_fill(void) {
 	int greatest;
 	int level;
 
+	if (recorder_is_taking_clip()) {
+		memcpy(client_modulation_line, recorder_clip_envelope(), MODULATION_POINTS);
+		return;
+	}
 	for (point = 0; point < MODULATION_POINTS; point++) {
 		least = -mod_display[2 * point];
 		greatest = mod_display[2 * point + 1];
@@ -1019,7 +1031,7 @@ static void panel_modulation_fill(void) {
 static void spectrum_send(long now) {
 	if (!is_sending_spectrum || now < next_spectrum_ms)
 		return;
-	if (!strcmp(control_get("TX"), "ON")) {
+	if (is_envelope_shown()) {
 		next_spectrum_ms = now + MODULATION_EVERY_MS;
 		panel_modulation_fill();
 		panel_set_bytes(LINK_MODULATION, panel_modulation_line,
@@ -1042,7 +1054,7 @@ static void client_spectrum_send(long now) {
 	if (now < next_client_spectrum_ms || !server_wants_spectrum())
 		return;
 	next_client_spectrum_ms = now + CLIENT_SPECTRUM_EVERY_MS;
-	if (!strcmp(control_get("TX"), "ON")) {
+	if (is_envelope_shown()) {
 		client_modulation_send();
 		return;
 	}

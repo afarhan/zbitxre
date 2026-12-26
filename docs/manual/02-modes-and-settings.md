@@ -52,7 +52,8 @@ To the right of RX are three buttons for one voice clip, in USB, LSB, AM,
 RADE1 and RADE2:
 
 - **CLIP REC** records your microphone, for a minute at most. Tap it again to
-  stop. The speaker is silent meanwhile, and the PTT does not transmit: if
+  stop. Your voice is drawn where the spectrum was, as it is when you transmit,
+  and as tall: set **MIC** by it. The speaker is silent meanwhile, and the PTT does not transmit: if
   your microphone is live only with the PTT held, hold it. A new clip takes
   the place of the last, unless it is shorter than half a second.
 - **CLIP HEAR** plays the clip in the speaker, and not on the air.

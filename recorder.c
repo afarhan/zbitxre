@@ -78,6 +78,15 @@
 // operator then has to hold it. It is the radio's own microphone that is
 // taken; speech from afar comes only while the radio transmits.
 //
+// So that the operator sees that there is speech, and how strong, the radio
+// program shows its envelope where the spectrum was, as it does when speech
+// is sent: KK4DAS asked for it. recorder_clip_envelope() works it out, from
+// the clip as it grows and in the thread that asks. The speech is kept to the
+// 300 to 3000 Hz that the transmitter sends, and drawn to the scale of USB and
+// LSB, so that a clip looks when it is made as it will when it is sent. In AM
+// and RADE it is still the speech that is drawn, and not the carrier or
+// RADE's signal, which say little of how one speaks.
+//
 // WHO DOES WHAT
 //
 // Three threads. The audio thread calls recorder_microphone(),
@@ -128,6 +137,17 @@
 #define CLIP_BUFFERS 2
 #define CLIP_MOST 8388607.0f
 #define MIC_A_CLIP_SAMPLE 128.0f
+
+// the envelope. ENVELOPE_FULL is the speech, as a clip has it, that fills the
+// picture in USB: tests/test_recorder.c holds the two pictures together
+#define ENVELOPE_TAPS 171
+#define ENVELOPE_KAISER (5.0 * M_PI)
+#define ENVELOPE_LOW_HZ 300.0
+#define ENVELOPE_HIGH_HZ 3000.0
+#define ENVELOPE_SAMPLES_A_POINT (RECORDER_RATE_HZ / 2000)
+#define ENVELOPE_EVERY 2
+#define ENVELOPE_FULL 1.526e6f
+#define ENVELOPE_HIGHEST 255
 
 #define CONTACT_BYTES 2
 #define CONTACT_MOST 32000.0f
@@ -265,6 +285,10 @@ static atomic_int trouble;
 // the control thread's
 static long file_began_ms;
 static long poll_ms;
+static float taps_in_phase[ENVELOPE_TAPS];
+static float taps_in_quadrature[ENVELOPE_TAPS];
+static uint8_t envelope[RECORDER_ENVELOPE_POINTS];
+static int envelope_points_made;
 
 /* the filters */
 
@@ -288,6 +312,44 @@ static void make_filters(void) {
 	for (i = 0; i < TAPS; i++) {
 		taps_down[i] = (float)(tap[i] / sum);
 		taps_up[i % STEP][i / STEP] = (float)(tap[i] / phase_sum[i % STEP]);
+	}
+}
+
+static double bessel_i0(double z) {
+	double term = 1;
+	double sum = 1;
+	int k;
+
+	for (k = 1; k < 60; k++) {
+		term *= (z / 2.0 / k) * (z / 2.0 / k);
+		sum += term;
+	}
+	return sum;
+}
+
+// a filter that passes speech as the transmitter does, and only its positive
+// frequencies, so that what comes out is as long as the speech is strong. It
+// is as long as the transmitter's and has its window, dsp/filter.c's, so that
+// it falls away at 300 and 3000 Hz just as that does
+static void make_envelope_filter(void) {
+	double half_width = (ENVELOPE_HIGH_HZ - ENVELOPE_LOW_HZ) / 2.0 / RECORDER_RATE_HZ;
+	double middle = (ENVELOPE_HIGH_HZ + ENVELOPE_LOW_HZ) / 2.0 / RECORDER_RATE_HZ;
+	double from_middle;
+	double tap;
+	int x;
+	int i;
+
+	for (i = 0; i < ENVELOPE_TAPS; i++) {
+		x = i - ENVELOPE_TAPS / 2;
+		tap = 2.0 * half_width;
+		if (x != 0)
+			tap = sin(2.0 * M_PI * half_width * x) / (M_PI * x);
+		// twice, for the half that the negative frequencies had
+		from_middle = 2.0 * x / (ENVELOPE_TAPS - 1);
+		tap *= 2.0 * bessel_i0(ENVELOPE_KAISER * sqrt(1.0 - from_middle * from_middle))
+			/ bessel_i0(ENVELOPE_KAISER);
+		taps_in_phase[i] = (float)(tap * cos(2.0 * M_PI * middle * x));
+		taps_in_quadrature[i] = (float)(tap * sin(2.0 * M_PI * middle * x));
 	}
 }
 
@@ -834,6 +896,8 @@ static int apply_clip(struct control *c, const char *value, char *why, int room)
 	}
 	if (!strcmp(value, "REC")) {
 		atomic_store(&taken_count, 0);
+		envelope_points_made = 0;
+		memset(envelope, 0, sizeof(envelope));
 		begin_job(TAKE_CLIP);
 	}
 	if (!strcmp(value, "HEAR"))
@@ -841,6 +905,49 @@ static int apply_clip(struct control *c, const char *value, char *why, int room)
 	if (!strcmp(value, "SEND"))
 		begin_job(SEND_CLIP);
 	return 0;
+}
+
+static float strength_at(const int32_t *samples, int last) {
+	float in_phase = 0;
+	float quadrature = 0;
+	int i;
+
+	for (i = 0; i < ENVELOPE_TAPS && i <= last; i++) {
+		in_phase += taps_in_phase[i] * (float)samples[last - i];
+		quadrature += taps_in_quadrature[i] * (float)samples[last - i];
+	}
+	return sqrtf(in_phase * in_phase + quadrature * quadrature);
+}
+
+static uint8_t envelope_point(const int32_t *samples, int first) {
+	float greatest = 0;
+	float strength;
+	int i;
+
+	for (i = 0; i < ENVELOPE_SAMPLES_A_POINT; i += ENVELOPE_EVERY) {
+		strength = strength_at(samples, first + i);
+		if (strength > greatest)
+			greatest = strength;
+	}
+	return (uint8_t)held_to(greatest * ENVELOPE_HIGHEST / ENVELOPE_FULL, ENVELOPE_HIGHEST);
+}
+
+// the envelope of the clip being taken, a point to half a millisecond, going
+// round to the start when the points are full, as core_sdr.c's does. Only
+// what has come since the last time is worked out, and never more than is
+// shown
+const uint8_t *recorder_clip_envelope(void) {
+	const int32_t *samples = clip_buffers[!atomic_load(&clip_in_use)];
+	int points = atomic_load(&taken_count) / ENVELOPE_SAMPLES_A_POINT;
+
+	if (envelope_points_made < points - RECORDER_ENVELOPE_POINTS)
+		envelope_points_made = points - RECORDER_ENVELOPE_POINTS;
+	while (envelope_points_made < points) {
+		envelope[envelope_points_made % RECORDER_ENVELOPE_POINTS]
+			= envelope_point(samples, envelope_points_made * ENVELOPE_SAMPLES_A_POINT);
+		envelope_points_made++;
+	}
+	return envelope;
 }
 
 // a file's name with the time and where the radio is
@@ -1048,6 +1155,7 @@ int recorder_open(const char *recordings, const char *clip_file) {
 	recorder_use_folder(recordings);
 	snprintf(clip_path, sizeof(clip_path), "%s", clip_file);
 	make_filters();
+	make_envelope_filter();
 	if (!is_registered && (control_register(&record_control) < 0 || control_register(&clip_control) < 0
 			|| control_register(&clip_seconds) < 0 || control_register(&listen_control) < 0))
 		return -1;

@@ -268,6 +268,68 @@ static void a_contact(void) {
 	printf("          the speech is %.1f dB from the receiver\n", 10 * log10(spoken / heard));
 }
 
+// the middle of the picture's points: a steady tone's are all alike but
+// where the picture goes round
+static int by_height(const void *a, const void *b) {
+	return *(const uint8_t *)a - *(const uint8_t *)b;
+}
+
+static int picture_height(void) {
+	uint8_t sorted[MODULATION_POINTS];
+
+	modulation_line_fill();
+	memcpy(sorted, client_modulation_line, sizeof(sorted));
+	qsort(sorted, MODULATION_POINTS, 1, by_height);
+	return sorted[MODULATION_POINTS / 2];
+}
+
+// the picture of a clip being taken against the one of the same speech sent
+static void the_picture(void) {
+	static const double tones[] = { 400, MIC_HZ, OTHER_MIC_HZ, 2600 };
+	struct timespec began;
+	struct timespec ended;
+	double took_ms;
+	int taken;
+	int sent;
+	unsigned i;
+
+	printf("the picture of a clip being taken\n");
+	expect(!is_envelope_shown(), "in receive it is the spectrum that is shown");
+	for (i = 0; i < sizeof(tones) / sizeof(tones[0]); i++) {
+		mic_hz = tones[i];
+		set("CLIP", "REC");
+		expect(is_envelope_shown() && picture_height() == 0, "it begins empty");
+		run(0.6);
+		taken = picture_height();
+		set("CLIP", "IDLE");
+		run(0.2);
+		ptt(1);
+		run(0.6);
+		sent = picture_height();
+		ptt(0);
+		run(0.3);
+		printf("          at %.0f Hz it is %d high, and %d when sent\n", mic_hz, taken, sent);
+		expect(sent > 40 && sent < 250 && abs(taken - sent) <= 7, "as tall as when it is sent");
+		wait_for_the_drive();
+	}
+	mic_hz = 100;
+	set("CLIP", "REC");
+	run(1);
+	expect(picture_height() <= 6, "a hum is not shown, as it is not sent");
+	mic_hz = MIC_HZ;
+	run(1);
+	clock_gettime(CLOCK_MONOTONIC, &began);
+	modulation_line_fill();
+	clock_gettime(CLOCK_MONOTONIC, &ended);
+	took_ms = (ended.tv_sec - began.tv_sec) * 1e3 + (ended.tv_nsec - began.tv_nsec) / 1e6;
+	printf("          a whole picture takes %.2f ms\n", took_ms);
+	expect(took_ms < 10, "and does not hold up the radio");
+	expect(is("TX", "OFF") && sent_power == 0, "and nothing is transmitted");
+	set("CLIP", "IDLE");
+	expect(!is_envelope_shown(), "then the spectrum is back");
+	wait_for_the_drive();
+}
+
 static double power_live;
 
 static void a_clip(void) {
@@ -584,6 +646,7 @@ int main(void) {
 	a_contact();
 	a_clip();
 	stopping_a_clip();
+	the_picture();
 	what_is_refused();
 	the_limit();
 	too_short();

@@ -122,7 +122,8 @@ place, as often, comes the envelope of what is being sent:
 
     MODULATION 00030a1f...
 
-400 points, two hex digits each, a fifth of a second.
+400 points, two hex digits each, a fifth of a second. While a voice clip is
+recorded the microphone's envelope comes in the same way.
 
 **Messages copied off the air.** After `messages on`, each FT8 message as it is
 copied, beginning with what the radio still has from before, until
