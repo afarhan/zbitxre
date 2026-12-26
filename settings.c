@@ -30,7 +30,8 @@
 // TX is not a setting. An action has no value. The clock's two controls are the
 // time and not a setting. Nor are the groups METER, what the panel measures
 // as the radio transmits, and LOGGER, the entry being written for the
-// logbook, which is done with when it is saved.
+// logbook, which is done with when it is saved, nor RECORDER, what is being
+// recorded or played.
 //
 // The author's rule is that everything persists, the band stack too. The
 // bands' places are not controls, so radio.c writes and reads them itself,
@@ -61,7 +62,7 @@ static const char *const not_kept[] = { "BAND", "STACK", "TX", "CLOCK", "TIME_SE
 #define NOT_KEPT ((int)(sizeof(not_kept) / sizeof(not_kept[0])))
 // what the panel measures, the entry being written for the logbook, and
 // what was last said of reaching the radio from afar
-static const char *const groups_not_kept[] = { "METER", "LOGGER", "REMOTE" };
+static const char *const groups_not_kept[] = { "METER", "LOGGER", "REMOTE", "RECORDER" };
 #define GROUPS_NOT_KEPT ((int)(sizeof(groups_not_kept) / sizeof(groups_not_kept[0])))
 
 static char file_path[PATH_MAX_LENGTH];

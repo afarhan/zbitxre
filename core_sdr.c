@@ -199,6 +199,7 @@
 #include "rtp_audio.h"
 #include "rtp_microphone.h"
 #include "rtp_voip.h"
+#include "recorder.h"
 #include "kiss_fft.h"
 
 static int center_bin = 512;
@@ -1151,6 +1152,9 @@ static void sound_block(struct audio_block *block){
 	// says when and how
 	rtp_microphone_fill(input_mic_halved, block->frames,
 		atomic_load(&in_tx) || rtp_voip_is_speaking());
+	// a voice clip is taken from the microphone, or sent in its place;
+	// recorder.c says how
+	recorder_microphone(input_mic_halved, block->frames, atomic_load(&in_tx));
 	// in the mode VOIP the owner's speech goes to the internet and not to
 	// the transmitter, and another's speech over VoIP takes the receiver's
 	// place in the speaker; rtp_voip.c says when
@@ -1158,6 +1162,13 @@ static void sound_block(struct audio_block *block){
 	sound_process(input_rx_halved, input_mic_halved,
 		block->to_speaker, block->to_transmitter, block->frames);
 	rtp_voip_speaker(block->to_speaker, block->frames, atomic_load(&in_tx));
+	// a contact is recorded from what is heard and from the speech going
+	// out, before the speaker is given a recording to play in its place
+	if (is_speech_going_out())
+		recorder_heard(input_mic_halved, block->frames, 1);
+	else
+		recorder_heard(block->to_speaker, block->frames, 0);
+	recorder_speaker(block->to_speaker, block->frames);
 	// what the speaker is given is given to whoever else listens on the
 	// radio, rtp_audio.c says who and how, or the speech going out
 	if (is_speech_going_out()){
