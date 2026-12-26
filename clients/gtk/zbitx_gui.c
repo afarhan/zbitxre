@@ -5215,6 +5215,18 @@ static void create_list(void) {
 
 /* the DX cluster's spots, cluster_view.c, in the place of the list */
 
+// the station is put in CALL, to be logged, and for the macros. The logbook's
+// window has its own copy once it has been opened, and until then takes this
+static void put_in_call(const char *callsign) {
+	struct known *call = find_known("CALL");
+
+	if (call == NULL)
+		return;
+	snprintf(call->value, CONTROL_VALUE_MAX, "%s", callsign);
+	send_line("CALL", callsign);
+	logbook_window_set_call(callsign);
+}
+
 // a spot was tapped. The frequency goes before the mode: the radio keeps the
 // mode it is in for the band it leaves. OFFSET goes to NORM, so that a SPLIT
 // or a RIT for the last station is not left to send on the wrong frequency
@@ -5236,6 +5248,7 @@ static void tune_to_spot(const struct spot *spot) {
 		send_frequency();
 	if (strcmp(value_of("MODE"), tuning.mode))
 		set_and_send("MODE", tuning.mode);
+	put_in_call(spot->dx);
 	focus = ON_FREQUENCY;
 	show_values();
 	snprintf(text, sizeof(text), "%s  %s", spot->dx, spot->comment);

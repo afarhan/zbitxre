@@ -14,6 +14,7 @@ void logbook_window_open(GtkWindow *main_window,
 void logbook_window_set_macros(const char *choices, const char *macro_word,
 	const char *stop_word);
 int logbook_window_is_open(void);
+void logbook_window_set_call(const char *callsign);
 void logbook_window_took(const char *name, const char *value);
 void logbook_window_turned(int notches);
 void logbook_window_pressed(void);
