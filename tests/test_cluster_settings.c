@@ -73,6 +73,11 @@ int main(void) {
 	s.filter.oldest_s = 600;
 	cluster_settings_say_zones(cluster_settings_read_zones("5, 3 41 x 0 4"), zones, sizeof(zones));
 	expect(!strcmp(zones, "3 4 5"), "typed zones are read, and what is no zone passed over");
+	expect(!strcmp(cluster_settings_zone_name(1), "Northwestern Zone of North America")
+		&& !strcmp(cluster_settings_zone_name(5), "Eastern Zone of North America")
+		&& !strcmp(cluster_settings_zone_name(CLUSTER_ZONES), "North Atlantic Zone")
+		&& cluster_settings_zone_name(0)[0] == 0
+		&& cluster_settings_zone_name(CLUSTER_ZONES + 1)[0] == 0, "the zones have their names");
 	expect(cluster_settings_read_zones("") == SPOT_ALL_ZONES, "no zones typed is all of them");
 	expect(cluster_settings_save(path, &s), "it is written, and its folder made");
 	cluster_settings_load(path, &again);

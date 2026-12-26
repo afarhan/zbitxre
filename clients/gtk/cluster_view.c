@@ -92,6 +92,9 @@
 #define ROW_MARGIN 2
 #define TITLE_SIZE 11
 #define CHIP_SIZE 10
+#define ZONE_SIZE 10
+#define TICK_SIZE 16
+#define ZONE_HEIGHT 36
 #define NAME_WIDTH 56
 #define BACK_WIDTH 48
 #define BAR_HEIGHT 40
@@ -399,7 +402,8 @@ static void on_link_changed(void) {
 
 GtkWidget *cluster_view_page_new(void) {
 	const struct cluster_page_owner owner = {
-		&settings, on_filter_changed, on_link_changed, window.show_page, window.main_page,
+		&settings, on_filter_changed, on_link_changed, window.show_page, window.tell_taps,
+		window.main_page,
 		countries_are_loaded(),
 	};
 	GtkWidget *page = cluster_page_new(&owner);
@@ -675,13 +679,18 @@ void cluster_view_set_scale(double scale) {
 		".cluster-back { min-width: %dpx; min-height: %dpx; }"
 		".cluster-chip { font-size: %dpx; font-weight: bold; color: #FFFFFF; }"
 		".cluster-chip:disabled { color: #405060; }"
+		".cluster-zone-name { font-size: %dpx; color: #FFFFFF; }"
+		".cluster-tick { font-size: %dpx; color: #00FFFF; min-height: %dpx;"
+		" padding-left: %dpx; padding-right: %dpx; }"
 		".cluster-row-name { font-size: %dpx; color: #00FFFF; min-width: %dpx;"
 		" padding-left: %dpx; }",
 		(int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale),
 		(int)(ROW_MARGIN * scale), (int)(SIDE_MARGIN * scale), (int)(SPOT_SIZE * scale),
 		(int)(SIDE_MARGIN * scale), (int)(COMMENT_SIZE * scale), (int)(SIDE_MARGIN * scale),
 		(int)(TITLE_SIZE * scale), (int)(BACK_WIDTH * scale), (int)(BAR_HEIGHT * scale),
-		(int)(CHIP_SIZE * scale), (int)(CHIP_SIZE * scale), (int)(NAME_WIDTH * scale),
+		(int)(CHIP_SIZE * scale), (int)(ZONE_SIZE * scale), (int)(TICK_SIZE * scale),
+		(int)(ZONE_HEIGHT * scale), (int)(SIDE_MARGIN * scale), (int)(SIDE_MARGIN * scale),
+		(int)(CHIP_SIZE * scale), (int)(NAME_WIDTH * scale),
 		(int)(SIDE_MARGIN * scale));
 	gtk_css_provider_load_from_data(css, rules, -1, NULL);
 }

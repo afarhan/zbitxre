@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // cluster_page.c — the screen the DX cluster and its filters are chosen on,
-// opened from the DX tab, and the one its texts are typed on.
+// opened from the DX tab, the one its texts are typed on, and the one the
+// CQ zones are ticked on.
 //
 // The whole of it is in sight at once, a row to each thing that is chosen and
 // a button to each choice, the ones in force lit:
@@ -23,10 +24,15 @@
 // a list that shows nothing is of no use. MINE is the band, or the mode, the
 // radio is on, and goes with it.
 //
-// OTHER, ZONES and COMMANDS open the typing screen, with the full keyboard:
+// ZONES opens a list of CQ's forty zones by number and name, two to a row, to
+// scroll through and tick, as the owner asked on 26 December 2026 after
+// DXwatch's filters; they had been typed, by number, until then. NONE unticks
+// them. With none ticked, spots from every zone are shown.
+//
+// OTHER and COMMANDS open the typing screen, with the full keyboard:
 // a host may have small letters, and a command a ";" after it. CLOSE takes
 // what was typed and the arrow does not. A host may be typed with a space
-// before its port. No zones is all of them.
+// before its port.
 //
 // Nothing is connected to until a cluster is touched here, and it is logged
 // in on with the owner's callsign, MYCALLSIGN.
@@ -42,6 +48,10 @@
 #define TYPED_ROOM CLUSTER_COMMANDS_ROOM
 #define LABEL_ROOM 160
 #define SECONDS_A_MINUTE 60
+#define ZONES_NAMED_AT_MOST 2
+#define ZONE_COLUMNS 2
+#define TICKED "\u2611"
+#define NOT_TICKED "\u2610"
 
 enum choice {
 	HOST_OFF, HOST_KNOWN, HOST_OTHER, COMMANDS,
@@ -78,6 +88,9 @@ static int chip_count;
 static GtkWidget *title;
 static GtkWidget *text_title;
 static GtkWidget *typed_label;
+static GtkWidget *zones_title;
+static GtkWidget *zone_boxes[CLUSTER_ZONES + 1];
+static GtkWidget *zone_ticks[CLUSTER_ZONES + 1];
 static char typed[TYPED_ROOM];
 static enum choice typed_for;
 
@@ -174,18 +187,39 @@ static int is_chosen(const struct chip *chip) {
 	}
 }
 
+static int zones_chosen(void) {
+	int count = 0;
+	int zone;
+
+	for (zone = 1; zone <= CLUSTER_ZONES; zone++) {
+		if (chosen->filter.de_zones & SPOT_ZONE_BIT(zone))
+			count++;
+	}
+	return count;
+}
+
+// the zones by number while there is room for them, and else how many
+static void say_zones(char *text, int room) {
+	char zones[LABEL_ROOM / 2];
+	int count = zones_chosen();
+
+	cluster_settings_say_zones(chosen->filter.de_zones, zones, sizeof(zones));
+	if (count == 0)
+		g_strlcpy(text, "ZONES", room);
+	else if (count <= ZONES_NAMED_AT_MOST)
+		g_snprintf(text, room, "ZONES %s", zones);
+	else
+		g_snprintf(text, room, "%d ZONES", count);
+}
+
 static void show_text_of(const struct chip *chip) {
 	char text[LABEL_ROOM];
-	char zones[LABEL_ROOM / 2];
 
 	if (chip->choice == HOST_OTHER && chosen->other_host[0] != 0)
 		gtk_label_set_text(GTK_LABEL(chip->label), chosen->other_host);
 	if (chip->choice != DE_ZONES)
 		return;
-	cluster_settings_say_zones(chosen->filter.de_zones, zones, sizeof(zones));
-	g_strlcpy(text, "ZONES", sizeof(text));
-	if (zones[0] != 0)
-		g_snprintf(text, sizeof(text), "ZONES %s", zones);
+	say_zones(text, sizeof(text));
 	gtk_label_set_text(GTK_LABEL(chip->label), text);
 }
 
@@ -212,16 +246,62 @@ static void open_text(enum choice what) {
 		gtk_label_set_text(GTK_LABEL(text_title), "CLUSTER, AS dxc.example.net:7300");
 		g_strlcpy(typed, chosen->other_host, sizeof(typed));
 	}
-	else if (what == COMMANDS) {
+	else {
 		gtk_label_set_text(GTK_LABEL(text_title), "SENT AFTER LOGIN, AS SET/FT8;SET/SKIMMER");
 		g_strlcpy(typed, chosen->commands, sizeof(typed));
 	}
-	else {
-		gtk_label_set_text(GTK_LABEL(text_title), "CQ ZONES HEARD FROM, AS 3 4 5");
-		cluster_settings_say_zones(chosen->filter.de_zones, typed, sizeof(typed));
-	}
 	show_typed();
 	owner.show_page(CLUSTER_TEXT_PAGE);
+}
+
+/* the zones, ticked */
+
+static void show_zones(void) {
+	char text[LABEL_ROOM];
+	int count = zones_chosen();
+	int is_ticked;
+	int zone;
+
+	for (zone = 1; zone <= CLUSTER_ZONES; zone++) {
+		is_ticked = (chosen->filter.de_zones & SPOT_ZONE_BIT(zone)) != 0;
+		set_class(zone_boxes[zone], "in-use", is_ticked);
+		if (is_ticked)
+			gtk_label_set_text(GTK_LABEL(zone_ticks[zone]), TICKED);
+		else
+			gtk_label_set_text(GTK_LABEL(zone_ticks[zone]), NOT_TICKED);
+	}
+	g_strlcpy(text, "HEARD IN ANY CQ ZONE", sizeof(text));
+	if (count > 0)
+		g_snprintf(text, sizeof(text), "HEARD IN THESE CQ ZONES: %d", count);
+	gtk_label_set_text(GTK_LABEL(zones_title), text);
+}
+
+static void zones_changed(void) {
+	show_zones();
+	show_chosen();
+	owner.filter_changed();
+}
+
+static void on_zone_tap(GtkGestureMultiPress *gesture, gint presses, gdouble x, gdouble y,
+		gpointer zone) {
+	(void)gesture;
+	(void)presses;
+	(void)x;
+	(void)y;
+	chosen->filter.de_zones ^= SPOT_ZONE_BIT(GPOINTER_TO_INT(zone));
+	zones_changed();
+}
+
+static void on_no_zones(GtkButton *button, gpointer unused) {
+	(void)button;
+	(void)unused;
+	chosen->filter.de_zones = SPOT_ALL_ZONES;
+	zones_changed();
+}
+
+static void open_zones(void) {
+	show_zones();
+	owner.show_page(CLUSTER_ZONES_PAGE);
 }
 
 static void set_host(const char *host) {
@@ -247,8 +327,10 @@ static gboolean on_chip_pressed(GtkWidget *box, GdkEventButton *event, gpointer 
 		break;
 	case HOST_OTHER:
 	case COMMANDS:
-	case DE_ZONES:
 		open_text(chip->choice);
+		return TRUE;
+	case DE_ZONES:
+		open_zones();
 		return TRUE;
 	case LOGGED:
 		chosen->filter.is_logged_hidden = chip->n;
@@ -303,16 +385,12 @@ static void take_typed(void) {
 		owner.filter_changed();
 		set_host(typed);
 	}
-	else if (typed_for == COMMANDS) {
+	else {
 		g_strstrip(typed);
 		if (strcmp(typed, chosen->commands)) {
 			g_strlcpy(chosen->commands, typed, sizeof(chosen->commands));
 			owner.link_changed();
 		}
-	}
-	else {
-		chosen->filter.de_zones = cluster_settings_read_zones(typed);
-		owner.filter_changed();
 	}
 	show_chosen();
 	owner.show_page(CLUSTER_PAGE);
@@ -479,6 +557,56 @@ GtkWidget *cluster_page_text_new(void) {
 	gtk_label_set_ellipsize(GTK_LABEL(typed_label), PANGO_ELLIPSIZE_START);
 	gtk_box_pack_start(GTK_BOX(page), typed_label, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(page), keyboard_new_full("key", on_typed_key), TRUE, TRUE, 0);
+	return page;
+}
+
+static GtkWidget *zone_new(int zone) {
+	GtkWidget *box = gtk_event_box_new();
+	GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *tick = gtk_label_new(NOT_TICKED);
+	GtkWidget *name;
+	char text[LABEL_ROOM];
+
+	g_snprintf(text, sizeof(text), "%2d  %s", zone, cluster_settings_zone_name(zone));
+	name = gtk_label_new(text);
+	set_class(box, "tile", 1);
+	set_class(tick, "cluster-tick", 1);
+	set_class(name, "cluster-zone-name", 1);
+	gtk_label_set_xalign(GTK_LABEL(name), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(line), tick, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(line), name, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(box), line);
+	owner.tell_taps(box, G_CALLBACK(on_zone_tap), GINT_TO_POINTER(zone));
+	zone_boxes[zone] = box;
+	zone_ticks[zone] = tick;
+	return box;
+}
+
+GtkWidget *cluster_page_zones_new(void) {
+	GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *bar = top_bar_new(CLUSTER_PAGE, &zones_title);
+	GtkWidget *none = gtk_button_new_with_label("NONE");
+	GtkWidget *scroller = gtk_scrolled_window_new(NULL, NULL);
+	GtkWidget *grid = gtk_grid_new();
+	int zone;
+
+	set_class(none, "key", 1);
+	set_class(none, "cluster-back", 1);
+	gtk_widget_set_can_focus(none, FALSE);
+	g_signal_connect(none, "clicked", G_CALLBACK(on_no_zones), NULL);
+	gtk_box_pack_end(GTK_BOX(bar), none, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
+
+	gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+	for (zone = 1; zone <= CLUSTER_ZONES; zone++)
+		gtk_grid_attach(GTK_GRID(grid), zone_new(zone), (zone - 1) % ZONE_COLUMNS,
+			(zone - 1) / ZONE_COLUMNS, 1, 1);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER,
+		GTK_POLICY_ALWAYS);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroller), FALSE);
+	gtk_container_add(GTK_CONTAINER(scroller), grid);
+	gtk_box_pack_start(GTK_BOX(page), scroller, TRUE, TRUE, 0);
 	return page;
 }
 

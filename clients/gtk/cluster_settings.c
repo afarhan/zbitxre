@@ -44,7 +44,6 @@
 #define USUAL_MINUTES 30
 #define MOST_MINUTES 1440
 #define SECONDS_A_MINUTE 60
-#define HIGHEST_ZONE 40
 #define ZONES_ROOM 128
 #define ONLY_THE_OWNER 0600
 
@@ -119,6 +118,56 @@ static void write_words(GKeyFile *file, const char *key, unsigned bits, name_fn 
 	g_string_free(text, TRUE);
 }
 
+// as CQ magazine names them in the list for its Worked All Zones award
+static const char *const zone_names[CLUSTER_ZONES] = {
+	"Northwestern Zone of North America",
+	"Northeastern Zone of North America",
+	"Western Zone of North America",
+	"Central Zone of North America",
+	"Eastern Zone of North America",
+	"Southern Zone of North America",
+	"Central American Zone",
+	"West Indies Zone",
+	"Northern Zone of South America",
+	"Western Zone of South America",
+	"Central Zone of South America",
+	"Southwest Zone of South America",
+	"Southeast Zone of South America",
+	"Western Zone of Europe",
+	"Central European Zone",
+	"Eastern Zone of Europe",
+	"Western Zone of Siberia",
+	"Central Siberian Zone",
+	"Eastern Siberian Zone",
+	"Balkan Zone",
+	"Southwestern Zone of Asia",
+	"Southern Zone of Asia",
+	"Central Zone of Asia",
+	"Eastern Zone of Asia",
+	"Japanese Zone",
+	"Southeastern Zone of Asia",
+	"Philippine Zone",
+	"Indonesian Zone",
+	"Western Zone of Australia",
+	"Eastern Zone of Australia",
+	"Central Pacific Zone",
+	"New Zealand Zone",
+	"Northwestern Zone of Africa",
+	"Northeastern Zone of Africa",
+	"Central Zone of Africa",
+	"Equatorial Zone of Africa",
+	"Eastern Zone of Africa",
+	"South African Zone",
+	"Madagascar Zone",
+	"North Atlantic Zone",
+};
+
+const char *cluster_settings_zone_name(int zone) {
+	if (zone < 1 || zone > CLUSTER_ZONES)
+		return "";
+	return zone_names[zone - 1];
+}
+
 // "3 4 5" or "3,4,5"; what is no zone is passed over
 uint64_t cluster_settings_read_zones(const char *text) {
 	char **words = g_strsplit_set(text, " ,;", -1);
@@ -128,7 +177,7 @@ uint64_t cluster_settings_read_zones(const char *text) {
 
 	for (i = 0; words[i] != NULL; i++) {
 		zone = g_ascii_strtoll(words[i], NULL, 10);
-		if (zone >= 1 && zone <= HIGHEST_ZONE)
+		if (zone >= 1 && zone <= CLUSTER_ZONES)
 			zones |= SPOT_ZONE_BIT(zone);
 	}
 	g_strfreev(words);
@@ -139,7 +188,7 @@ void cluster_settings_say_zones(uint64_t zones, char *text, int room) {
 	GString *said = g_string_new(NULL);
 	int zone;
 
-	for (zone = 1; zone <= HIGHEST_ZONE; zone++) {
+	for (zone = 1; zone <= CLUSTER_ZONES; zone++) {
 		if (!(zones & SPOT_ZONE_BIT(zone)))
 			continue;
 		if (said->len > 0)

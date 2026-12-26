@@ -26,6 +26,10 @@ void cluster_settings_load(const char *path, struct cluster_settings *settings);
 int cluster_settings_save(const char *path, const struct cluster_settings *settings);
 void cluster_settings_filter(const struct cluster_settings *settings, const char *band,
 	const char *mode, struct spot_filter *filter);
+// CQ's zones, 1 to 40
+#define CLUSTER_ZONES 40
+
+const char *cluster_settings_zone_name(int zone);
 uint64_t cluster_settings_read_zones(const char *text);
 void cluster_settings_say_zones(uint64_t zones, char *text, int room);
 const char *cluster_settings_kind_name(int n);

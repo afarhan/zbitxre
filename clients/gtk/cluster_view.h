@@ -16,6 +16,7 @@ struct cluster_window {
 	void (*tune_to)(const struct spot *spot);
 	void (*tab_chosen)(int is_dx);
 	void (*show_page)(const char *name);
+	void (*tell_taps)(GtkWidget *widget, GCallback tapped, gpointer data);
 	const char *main_page;
 };
 

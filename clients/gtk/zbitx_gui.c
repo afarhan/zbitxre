@@ -5258,7 +5258,8 @@ static void on_tab_chosen(int is_dx) {
 
 static void create_cluster(void) {
 	static const struct cluster_window window = {
-		send_line, value_of, tune_to_spot, on_tab_chosen, show_page, PAGE_MAIN,
+		send_line, value_of, tune_to_spot, on_tab_chosen, show_page, tell_taps,
+		PAGE_MAIN,
 	};
 
 	put(cluster_view_tabs_new(&window), LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, TABS_HEIGHT);
@@ -5433,6 +5434,7 @@ static GtkWidget *create_window(void) {
 	gtk_stack_add_named(GTK_STACK(pages), create_text_page(), PAGE_TEXT);
 	gtk_stack_add_named(GTK_STACK(pages), cluster_view_page_new(), CLUSTER_PAGE);
 	gtk_stack_add_named(GTK_STACK(pages), cluster_page_text_new(), CLUSTER_TEXT_PAGE);
+	gtk_stack_add_named(GTK_STACK(pages), cluster_page_zones_new(), CLUSTER_ZONES_PAGE);
 	gtk_container_add(GTK_CONTAINER(window), pages);
 
 	g_signal_connect(screen, "size-allocate", G_CALLBACK(on_screen_sized), NULL);
