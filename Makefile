@@ -361,10 +361,12 @@ gui: $(GUI)
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
+	clients/gtk/recordings_page.c wav_file.c \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
+		clients/gtk/recordings_page.h wav_file.h \
 		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \

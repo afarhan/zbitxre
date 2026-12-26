@@ -154,6 +154,16 @@
 // same there. In FT8 the row is empty, and the column's third and fourth
 // buttons are CQ and HALT.
 //
+// To the right of RX, in the voice modes and RADE, are three buttons for the
+// voice clip and one for recording a contact, which KK4DAS asked for on 26
+// December 2026; recorder.c says what they do. CLIP REC takes the clip, CLIP
+// HEAR plays it in the speaker and CLIP SEND transmits it; the one at work
+// counts the seconds, and is red if it transmits. While one is at work a tap
+// on any of the three stops it and begins nothing, so that a tap meant to
+// stop a clip cannot send one. HEAR and SEND are dim until there is a clip.
+// RECORD, in the last place, is there in CW too, after the macros. A radio
+// that has no recorder has none of the four.
+//
 // Between STEP and the frequency is the meter, a place of its own on the
 // top row: the signal's strength as the radio receives, the radio's
 // SMETER, on a dial with a needle, as a radio's meter has. The author
@@ -502,6 +512,7 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "recordings_page.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -742,6 +753,29 @@ static const struct footer_button footer_buttons[] = {
 	{NULL, 0, NULL, NULL, NULL},
 };
 
+// the recorder's tiles, on the bottom row after RX: what each sets
+struct recorder_tile {
+	const char *title;
+	const char *control;
+	const char *choice;
+	const char *resting;
+	int slot;
+};
+
+#define RECORDER_TILES 4
+#define RECORD_CONTROL "RECORD"
+#define CLIP_CONTROL "CLIP"
+#define CLIP_SECONDS_CONTROL "CLIP_SECONDS"
+#define LISTEN_CONTROL "LISTEN"
+#define RECORDER_GROUP "RECORDER"
+
+static const struct recorder_tile recorder_tiles[RECORDER_TILES] = {
+	{"CLIP", CLIP_CONTROL, "REC", "IDLE", 3},
+	{"CLIP", CLIP_CONTROL, "HEAR", "IDLE", 4},
+	{"CLIP", CLIP_CONTROL, "SEND", "IDLE", 5},
+	{"RECORD", RECORD_CONTROL, "ON", "OFF", 6},
+};
+
 static const char *const band_names[BANDS] = {
 	"10M", "12M", "15M", "17M", "20M", "30M", "40M", "60M", "80M",
 };
@@ -892,6 +926,10 @@ static GtkWidget *column_box[COLUMN_BUTTONS];
 static GtkWidget *column_label[COLUMN_BUTTONS];
 static GtkWidget *footer_box[FOOTER_TILES];
 static GtkWidget *footer_label[FOOTER_TILES];
+static GtkWidget *recorder_box[RECORDER_TILES];
+static GtkWidget *recorder_label[RECORDER_TILES];
+// when each was seen to begin, and 0 while it rests
+static gint64 recorder_began_us[RECORDER_TILES];
 
 static struct known known[KNOWN_MAX];
 static int known_count;
@@ -1285,6 +1323,8 @@ static gint64 steady_s(void) {
 
 // the window's title: its name, the station's callsign if one is set, and
 // the time in UTC, to the second
+static void show_recorder(void);
+
 static gboolean show_clock(gpointer unused) {
 	gint64 now = steady_s() + radio_ahead_s;
 	int second_of_day = (int)(now % SECONDS_A_DAY);
@@ -1303,6 +1343,7 @@ static gboolean show_clock(gpointer unused) {
 	else
 		snprintf(title, sizeof(title), "%s - %s", WINDOW_NAME, time);
 	gtk_window_set_title(GTK_WINDOW(main_window), title);
+	show_recorder();
 	return G_SOURCE_CONTINUE;
 }
 
@@ -1392,6 +1433,51 @@ static void show_log_macros(void) {
 	logbook_window_set_macros(macros, macro_word, stop_word);
 }
 
+static int is_recorder_tile_on(int i) {
+	return !strcmp(value_of(recorder_tiles[i].control), recorder_tiles[i].choice);
+}
+
+// the recorder's tiles, and how long what is being done has gone on, which
+// is counted here: the radio does not say it each second
+static void show_recorder(void) {
+	const char *group = mode_group();
+	int is_voice = !strcmp(group, "VOICE") || !strcmp(group, "RADE");
+	int is_shown;
+	int is_running;
+	int seconds;
+	char text[CONTROL_VALUE_MAX];
+	int i;
+
+	for (i = 0; i < RECORDER_TILES; i++) {
+		const struct recorder_tile *t = &recorder_tiles[i];
+		int is_clip = !strcmp(t->control, CLIP_CONTROL);
+
+		is_shown = find_known(t->control) != NULL
+			&& (is_voice || (!is_clip && !strcmp(group, MACRO_GROUP)));
+		is_running = is_recorder_tile_on(i);
+		if (!is_running)
+			recorder_began_us[i] = 0;
+		else if (recorder_began_us[i] == 0)
+			recorder_began_us[i] = g_get_monotonic_time();
+		gtk_widget_set_visible(recorder_box[i], is_shown);
+		snprintf(text, sizeof(text), "%s", t->choice);
+		if (!is_clip)
+			snprintf(text, sizeof(text), "%s", t->resting);
+		if (is_running) {
+			seconds = (int)((g_get_monotonic_time() - recorder_began_us[i])
+				/ MICROS_A_SECOND);
+			snprintf(text, sizeof(text), "%d:%02d", seconds / SECONDS_A_MINUTE,
+				seconds % SECONDS_A_MINUTE);
+		}
+		if (strcmp(gtk_label_get_text(GTK_LABEL(recorder_label[i])), text))
+			gtk_label_set_text(GTK_LABEL(recorder_label[i]), text);
+		set_class(recorder_box[i], "on", is_running && !strcmp(t->choice, "SEND"));
+		set_class(recorder_box[i], "in-use", is_running && strcmp(t->choice, "SEND"));
+		set_class(recorder_box[i], "dim", is_clip && strcmp(t->choice, "REC")
+			&& atoi(value_of(CLIP_SECONDS_CONTROL)) == 0);
+	}
+}
+
 static void show_buttons(void) {
 	char label[CONTROL_VALUE_MAX];
 	char control[CONTROL_VALUE_MAX];
@@ -1404,6 +1490,7 @@ static void show_buttons(void) {
 	for (i = 0; i < BANDS; i++)
 		set_class(band_box[i], "in-use", !strcmp(value_of("BAND"), band_names[i]));
 	show_log_macros();
+	show_recorder();
 	// KBD's keyboards are CW's and JTTY's, each its own
 	if (cw_keys != NULL && strcmp(mode_group(), MACRO_GROUP))
 		show_cw_keys(0);
@@ -2105,6 +2192,31 @@ static void take_kept_dial(const char *name, int hz) {
 static void fill_settings(void);
 static int is_page_shown(const char *name);
 
+static void fill_recordings(void);
+
+// the radio would not: what was asked for had been shown as begun. Nothing
+// is asked for while something else is at work, so it is at rest
+static void recorder_refused(const char *error) {
+	struct known *k;
+	int i;
+
+	k = find_known(LISTEN_CONTROL);
+	if (k != NULL && !strncmp(error, LISTEN_CONTROL " ", strlen(LISTEN_CONTROL " "))) {
+		k->value[0] = 0;
+		if (is_page_shown(RECORDINGS_PAGE))
+			fill_recordings();
+	}
+	for (i = 0; i < RECORDER_TILES; i++) {
+		size_t length = strlen(recorder_tiles[i].control);
+
+		k = find_known(recorder_tiles[i].control);
+		if (k == NULL || strncmp(error, k->name, length) || error[length] != ' ')
+			continue;
+		snprintf(k->value, CONTROL_VALUE_MAX, "%s", recorder_tiles[i].resting);
+		show_values();
+	}
+}
+
 static void handle_line(const char *name, char *value) {
 	struct known *k;
 
@@ -2171,6 +2283,7 @@ static void handle_line(const char *name, char *value) {
 			&& strcmp(value_of("CLOCK"), value))
 		take_start_of_minute();
 	if (!strcmp(name, "ERROR")) {
+		recorder_refused(value);
 		show_status(value);
 		return;
 	}
@@ -2194,6 +2307,8 @@ static void handle_line(const char *name, char *value) {
 			&& (!strcmp(k->group, STATION_GROUP) || !strcmp(k->group, REMOTE_GROUP)
 			|| !strcmp(k->group, CONNECTIONS_GROUP) || !strcmp(k->name, WIFI_SSID_CONTROL)))
 		fill_settings();
+	if (is_page_shown(RECORDINGS_PAGE) && !strcmp(k->group, RECORDER_GROUP))
+		fill_recordings();
 }
 
 // the one try that is waiting to be made
@@ -2801,6 +2916,23 @@ static void set_and_send(const char *control, const char *value) {
 		snprintf(k->value, CONTROL_VALUE_MAX, "%s", value);
 	send_line(control, value);
 	show_values();
+}
+
+static gboolean on_recorder_click(GtkWidget *widget, GdkEventButton *event, gpointer data) {
+	const struct recorder_tile *t = &recorder_tiles[GPOINTER_TO_INT(data)];
+
+	(void)widget;
+	// GTK tells a double click as two clicks and then as one thing more
+	if (event->type != GDK_BUTTON_PRESS)
+		return TRUE;
+	if (strcmp(value_of(t->control), t->resting))
+		set_and_send(t->control, t->resting);
+	else if (!strcmp(t->control, CLIP_CONTROL) && strcmp(t->choice, "REC")
+			&& atoi(value_of(CLIP_SECONDS_CONTROL)) == 0)
+		show_status("there is no clip yet: record one with CLIP REC");
+	else
+		set_and_send(t->control, t->choice);
+	return TRUE;
 }
 
 // a band's button: to the band, or on the band in use, to the next place
@@ -3445,6 +3577,7 @@ static void act_on_connections_row(gpointer unused);
 typedef void (*row_act_fn)(gpointer data);
 
 static GtkWidget *wifi_list;
+static GtkWidget *recordings_list;
 
 static GtkWidget *shown_page_list(void) {
 	if (is_page_shown(PAGE_SETTINGS))
@@ -3453,6 +3586,8 @@ static GtkWidget *shown_page_list(void) {
 		return connections_list;
 	if (is_page_shown(PAGE_WIFI))
 		return wifi_list;
+	if (is_page_shown(RECORDINGS_PAGE))
+		return recordings_list;
 	return NULL;
 }
 
@@ -3781,6 +3916,33 @@ static GtkWidget *create_wifi_key_page(void) {
 // settings: the radio's texts and choices in the group STATION, and a row
 // that opens the connections. The connections: the switches in the group
 // CONNECTIONS, and what the radio says of its link to my.sbitx.net
+static void listen_to(const char *file) {
+	struct known *k = find_known(LISTEN_CONTROL);
+
+	// the radio does not tell a client what it asked for itself
+	if (k != NULL)
+		snprintf(k->value, CONTROL_VALUE_MAX, "%s", file);
+	send_line(LISTEN_CONTROL, file);
+	fill_recordings();
+}
+
+// recordings_page.c's, on the radio's own screen
+static void fill_recordings(void) {
+	struct recordings_page_owner owner = {
+		listen_to, value_of, tell_taps, show_status, px_down(ROW_HEIGHT),
+	};
+
+	recordings_page_fill(recordings_list, &owner);
+	page_list_select(recordings_list, page_list_selected(recordings_list));
+}
+
+static void act_on_recordings_row(gpointer unused) {
+	(void)unused;
+	recordings_page_opened();
+	fill_recordings();
+	open_page_list(RECORDINGS_PAGE, recordings_list);
+}
+
 static void fill_settings(void) {
 	GtkWidget *row;
 	GtkWidget *value;
@@ -3795,6 +3957,12 @@ static void fill_settings(void) {
 		gtk_label_set_text(GTK_LABEL(value), value_of(WIFI_SSID_CONTROL));
 		row_add_arrow(row);
 		page_row_add(settings_list, row, act_on_wifi_row, NULL);
+	}
+	// what has been recorded is in files on the radio, and is seen there
+	if (is_on_the_radio() && find_known(LISTEN_CONTROL) != NULL) {
+		row = list_row_new("RECORDINGS", &value);
+		row_add_arrow(row);
+		page_row_add(settings_list, row, act_on_recordings_row, NULL);
 	}
 	// set at the radio and nowhere else
 	if (!is_remote) {
@@ -5082,6 +5250,15 @@ static void create_buttons(void) {
 			G_CALLBACK(on_footer_click), GINT_TO_POINTER(i));
 		put(footer_box[i], i * TILE_WIDTH, FOOTER_TOP, TILE_WIDTH, ROW_HEIGHT);
 	}
+	for (i = 0; i < RECORDER_TILES; i++) {
+		recorder_box[i] = control_tile_new(recorder_tiles[i].title, &recorder_label[i]);
+		gtk_widget_set_no_show_all(recorder_box[i], TRUE);
+		gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(recorder_box[i])));
+		g_signal_connect(recorder_box[i], "button-press-event",
+			G_CALLBACK(on_recorder_click), GINT_TO_POINTER(i));
+		put(recorder_box[i], recorder_tiles[i].slot * TILE_WIDTH, FOOTER_TOP, TILE_WIDTH,
+			ROW_HEIGHT);
+	}
 }
 
 // the status line, and under it the graph and the waterfall
@@ -5361,6 +5538,8 @@ static GtkWidget *create_window(void) {
 	gtk_stack_add_named(GTK_STACK(pages),
 		create_list_page("WIFI", PAGE_SETTINGS, &wifi_list), PAGE_WIFI);
 	gtk_stack_add_named(GTK_STACK(pages), create_wifi_key_page(), PAGE_WIFI_KEY);
+	gtk_stack_add_named(GTK_STACK(pages),
+		create_list_page("RECORDINGS", PAGE_SETTINGS, &recordings_list), RECORDINGS_PAGE);
 	gtk_stack_add_named(GTK_STACK(pages), create_text_page(), PAGE_TEXT);
 	gtk_container_add(GTK_CONTAINER(window), pages);
 
