@@ -34,6 +34,8 @@
 // what was typed and the arrow does not. A host may be typed with a space
 // before its port.
 //
+// SEND SPOT, at the top, opens spot_page.c.
+//
 // Nothing is connected to until a cluster is touched here, and it is logged
 // in on with the owner's callsign, MYCALLSIGN.
 
@@ -41,6 +43,7 @@
 
 #include "cluster_page.h"
 #include "keyboard.h"
+#include "spot_page.h"
 
 #define ALL (-1)
 #define MINE (-2)
@@ -456,6 +459,12 @@ static GtkWidget *top_bar_new(const char *back_to, GtkWidget **its_title) {
 	return bar;
 }
 
+static void on_send_spot(GtkButton *button, gpointer unused) {
+	(void)button;
+	(void)unused;
+	spot_page_open();
+}
+
 static GtkWidget *row_new(GtkWidget *page, const char *name) {
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	GtkWidget *label = gtk_label_new(name);
@@ -503,13 +512,21 @@ static void add_regions(GtkWidget *row, enum choice choice) {
 GtkWidget *cluster_page_new(const struct cluster_page_owner *its_owner) {
 	GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	GtkWidget *rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *send = gtk_button_new_with_label("SEND SPOT");
+	GtkWidget *bar;
 	GtkWidget *row;
 	char text[LABEL_ROOM];
 	int i;
 
 	owner = *its_owner;
 	chosen = owner.settings;
-	gtk_box_pack_start(GTK_BOX(page), top_bar_new(owner.main_page, &title), FALSE, FALSE, 0);
+	bar = top_bar_new(owner.main_page, &title);
+	set_class(send, "key", 1);
+	set_class(send, "cluster-back", 1);
+	gtk_widget_set_can_focus(send, FALSE);
+	g_signal_connect(send, "clicked", G_CALLBACK(on_send_spot), NULL);
+	gtk_box_pack_end(GTK_BOX(bar), send, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
 	gtk_box_set_homogeneous(GTK_BOX(rows), TRUE);
 	gtk_box_pack_start(GTK_BOX(page), rows, TRUE, TRUE, 0);
 

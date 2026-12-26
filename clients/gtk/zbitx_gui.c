@@ -506,6 +506,7 @@
 #include "logbook_window.h"
 #include "cluster_view.h"
 #include "cluster_page.h"
+#include "spot_page.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -909,6 +910,7 @@ static int focus = ON_FREQUENCY;
 static int is_editing;
 
 static int dial_hz;
+#define STATION_WITHIN_HZ 1000
 static int vfo_dial_hz[VFOS];
 static int vfo_in_use = VFO_A;
 
@@ -1605,6 +1607,34 @@ static void send_line(const char *name, const char *value) {
 	g_output_stream_write_all(writer, line, strlen(line), NULL, NULL, NULL);
 }
 
+/* the station last put in CALL, to be spotted
+
+   SAVE and WIPE empty CALL, and a contact is spotted after it is logged, so
+   the callsign is kept here with where the radio was. Once it is tuned
+   away the station is not offered: a wrong spot goes round the world */
+
+static char station[CONTROL_VALUE_MAX];
+static int station_hz;
+
+static void keep_station(const char *callsign) {
+	if (callsign[0] == 0)
+		return;
+	snprintf(station, sizeof(station), "%s", callsign);
+	station_hz = dial_hz;
+}
+
+static const char *station_here(void) {
+	if (abs(dial_hz - station_hz) > STATION_WITHIN_HZ)
+		return "";
+	return station;
+}
+
+static void send_from_log(const char *word, const char *rest) {
+	if (!strcmp(word, "CALL"))
+		keep_station(rest);
+	send_line(word, rest);
+}
+
 // the radio is sent where the receiver listens
 static void send_frequency(void) {
 	char text[CONTROL_VALUE_MAX];
@@ -2118,6 +2148,8 @@ static void handle_line(const char *name, char *value) {
 
 	// the logbook's window takes what is its own of every line
 	logbook_window_took(name, value);
+	if (!strcmp(name, "CALL"))
+		keep_station(value);
 	cluster_view_took(name, value);
 	if (!strcmp(name, "LOG") || !strcmp(name, "LOG_LIST"))
 		return;
@@ -3849,7 +3881,7 @@ static gboolean on_column_click(GtkWidget *widget, GdkEventButton *event, gpoint
 		const char *stop_word;
 		const char *macros = macros_in_use(&macro_word, &stop_word);
 
-		logbook_window_open(GTK_WINDOW(main_window), send_line, value_of, macros, macro_word,
+		logbook_window_open(GTK_WINDOW(main_window), send_from_log, value_of, macros, macro_word,
 			stop_word);
 		return TRUE;
 	}
@@ -4094,6 +4126,10 @@ static gboolean on_key(GtkWidget *widget, GdkEventKey *event, gpointer unused) {
 	(void)unused;
 	if (is_page_shown(PAGE_TEXT))
 		return on_key_while_typing(event);
+	if (is_page_shown(SPOT_PAGE)) {
+		spot_page_key(event);
+		return TRUE;
+	}
 	if (is_page_shown(CLUSTER_TEXT_PAGE)) {
 		cluster_page_key(event);
 		return TRUE;
@@ -5224,6 +5260,7 @@ static void put_in_call(const char *callsign) {
 		return;
 	snprintf(call->value, CONTROL_VALUE_MAX, "%s", callsign);
 	send_line("CALL", callsign);
+	keep_station(callsign);
 	logbook_window_set_call(callsign);
 }
 
@@ -5271,8 +5308,8 @@ static void on_tab_chosen(int is_dx) {
 
 static void create_cluster(void) {
 	static const struct cluster_window window = {
-		send_line, value_of, tune_to_spot, on_tab_chosen, show_page, tell_taps,
-		PAGE_MAIN,
+		send_line, value_of, tune_to_spot, on_tab_chosen, station_here, show_page,
+		tell_taps, PAGE_MAIN,
 	};
 
 	put(cluster_view_tabs_new(&window), LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, TABS_HEIGHT);
@@ -5448,6 +5485,7 @@ static GtkWidget *create_window(void) {
 	gtk_stack_add_named(GTK_STACK(pages), cluster_view_page_new(), CLUSTER_PAGE);
 	gtk_stack_add_named(GTK_STACK(pages), cluster_page_text_new(), CLUSTER_TEXT_PAGE);
 	gtk_stack_add_named(GTK_STACK(pages), cluster_page_zones_new(), CLUSTER_ZONES_PAGE);
+	gtk_stack_add_named(GTK_STACK(pages), cluster_view_spot_page_new(), SPOT_PAGE);
 	gtk_container_add(GTK_CONTAINER(window), pages);
 
 	g_signal_connect(screen, "size-allocate", G_CALLBACK(on_screen_sized), NULL);

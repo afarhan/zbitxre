@@ -169,6 +169,14 @@ static void check_login(void) {
 			&& !strcmp(heard, CALL "\r\nSET/FT8\r\nset/skimmer\r\nSH/DX/100\r\n"),
 		"the owner's commands are sent, and no spot or announcement, and then "
 		"the last spots are asked for");
+	expect(!cluster_link_send("DX 14025.0 A1AA\r\nDX 14025.0 A1BB") && !cluster_link_send(""),
+		"two lines are not sent as one, nor none");
+	heard[0] = 0;
+	expect(cluster_link_send("DX 14025.0 A1AA CW") && comes(heard, "CW\r\n")
+			&& !strcmp(heard, "DX 14025.0 A1AA CW\r\n"), "the owner's spot is sent, once");
+	hang_up();
+	is_in(CLUSTER_WAITING);
+	expect(!cluster_link_send("DX 14025.0 A1AA CW"), "and with no link it is not");
 }
 
 static void check_lines(void) {

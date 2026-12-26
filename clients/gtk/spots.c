@@ -32,6 +32,13 @@
 // a callsign. Such a spot is put among those already kept by its time, since
 // it is older than what came before it; the others are kept as they came.
 //
+// TO SEND ONE
+//
+//     DX 14025.0 JA1ABC CW 599
+//
+// is the form all three take. spot_write() makes it, and says why not if the
+// callsign is none, or the frequency is in none of the radio's bands.
+//
 // THE MODE
 //
 // A spot does not say its mode. It is had from, in this order:
@@ -521,6 +528,30 @@ int spot_read(const char *line, int64_t now_s, struct spot *spot) {
 		*time = 0;
 	}
 	finish_spot(spot, at);
+	return 1;
+}
+
+int spot_write(const char *dx, const char *khz, const char *comment, char *line, int room,
+		const char **why) {
+	char callsign[SPOT_CALLSIGN_ROOM];
+	char said[SPOT_SENT_COMMENT + 1];
+	int hz = read_decimal(khz, KHZ_PLACES);
+	int tenths = (hz + HZ_PER_KHZ / 20) / (HZ_PER_KHZ / 10);
+
+	line[0] = 0;
+	if (!take_callsign(callsign, dx) || strpbrk(callsign, "0123456789") == NULL) {
+		*why = "the callsign of the station is needed";
+		return 0;
+	}
+	if (spot_band_of(hz) == SPOT_NO_BAND) {
+		*why = "the frequency is needed in kHz, on one of the radio's bands";
+		return 0;
+	}
+	while (*comment == ' ')
+		comment++;
+	copy_what_prints(said, sizeof(said), comment);
+	snprintf(line, room, "DX %d.%d %s %s", tenths / 10, tenths % 10, callsign, said);
+	trim(line);
 	return 1;
 }
 

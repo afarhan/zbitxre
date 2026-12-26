@@ -36,7 +36,9 @@
 // and DXSpider takes it for its own. One that does not know it says so in a
 // line that is no spot, and nothing is lost.
 //
-// Nothing else is ever sent but an empty line, below.
+// Nothing else is ever sent by itself but an empty line, below. A spot of the
+// owner's own goes by cluster_link_send(), when the owner sends it from
+// spot_page.c, and at no other time: it is not kept for a later link.
 //
 // WHEN IT IS LOST
 //
@@ -187,6 +189,13 @@ static int send_text(const char *text) {
 		return 1;
 	lose("the cluster does not take what is sent");
 	return 0;
+}
+
+// one line, and only on a link that is logged in on
+int cluster_link_send(const char *text) {
+	if (state != CLUSTER_ON || text[0] == 0 || strpbrk(text, LINE_END) != NULL)
+		return 0;
+	return send_text(text);
 }
 
 static int is_command_sent(const char *command) {

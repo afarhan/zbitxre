@@ -19,5 +19,6 @@ typedef void (*cluster_state_fn)(enum cluster_state state, const char *said);
 int cluster_link_start(const char *host, const char *callsign, const char *commands,
 	cluster_line_fn take_line, cluster_state_fn take_state);
 void cluster_link_stop(void);
+int cluster_link_send(const char *text);
 enum cluster_state cluster_link_state(void);
 void cluster_link_hurry(int times);

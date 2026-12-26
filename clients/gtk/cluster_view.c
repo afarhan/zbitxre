@@ -62,6 +62,7 @@
 #include "cluster_settings.h"
 #include "cluster_view.h"
 #include "countries.h"
+#include "spot_page.h"
 
 #define COUNTRY_FILE "data/cty.dat"
 #define SETTINGS_FILE "cluster.ini"
@@ -324,7 +325,12 @@ void cluster_view_end(void) {
 static void take_cluster_line(const char *line) {
 	struct spot spot;
 
-	if (spot_read(line, time(NULL), &spot) && spots_add(&spot))
+	if (!spot_read(line, time(NULL), &spot)) {
+		spot_page_took(line, NULL);
+		return;
+	}
+	spot_page_took(line, &spot);
+	if (spots_add(&spot))
 		show_soon();
 }
 
@@ -410,6 +416,14 @@ GtkWidget *cluster_view_page_new(void) {
 
 	say_link();
 	return page;
+}
+
+GtkWidget *cluster_view_spot_page_new(void) {
+	const struct spot_page_owner owner = {
+		window.value_of, window.station, window.show_page, CLUSTER_PAGE,
+	};
+
+	return spot_page_new(&owner);
 }
 
 // a line the radio sent, its first word and the rest
@@ -682,6 +696,9 @@ void cluster_view_set_scale(double scale) {
 		".cluster-zone-name { font-size: %dpx; color: #FFFFFF; }"
 		".cluster-tick { font-size: %dpx; color: #00FFFF; min-height: %dpx;"
 		" padding-left: %dpx; padding-right: %dpx; }"
+		".cluster-field { font-size: %dpx; font-weight: bold; color: #FFFFFF;"
+		" min-height: %dpx; }"
+		".cluster-sure { background-color: #A02020; }"
 		".cluster-row-name { font-size: %dpx; color: #00FFFF; min-width: %dpx;"
 		" padding-left: %dpx; }",
 		(int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale), (int)(TAB_SIZE * scale),
@@ -690,6 +707,7 @@ void cluster_view_set_scale(double scale) {
 		(int)(TITLE_SIZE * scale), (int)(BACK_WIDTH * scale), (int)(BAR_HEIGHT * scale),
 		(int)(CHIP_SIZE * scale), (int)(ZONE_SIZE * scale), (int)(TICK_SIZE * scale),
 		(int)(ZONE_HEIGHT * scale), (int)(SIDE_MARGIN * scale), (int)(SIDE_MARGIN * scale),
+		(int)(TITLE_SIZE * scale), (int)(ZONE_HEIGHT * scale),
 		(int)(CHIP_SIZE * scale), (int)(NAME_WIDTH * scale),
 		(int)(SIDE_MARGIN * scale));
 	gtk_css_provider_load_from_data(css, rules, -1, NULL);

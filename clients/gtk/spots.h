@@ -22,6 +22,9 @@
 #define SPOT_ALL_CONTINENTS (SPOT_BIT(SPOT_CONTINENTS) - 1)
 #define SPOT_ALL_ZONES 0ull
 #define SPOT_ANY_AGE 0
+// a line to send, and the longest comment in it: DXSpider shows 30 of it
+#define SPOT_LINE_ROOM 80
+#define SPOT_SENT_COMMENT 30
 
 enum spot_kind { SPOT_CW, SPOT_PHONE, SPOT_FT8, SPOT_OTHER, SPOT_KINDS };
 
@@ -70,6 +73,8 @@ struct spot_tuning {
 };
 
 int spot_read(const char *line, int64_t now_s, struct spot *spot);
+int spot_write(const char *dx, const char *khz, const char *comment, char *line, int room,
+	const char **why);
 int spot_band_of(int hz);
 const char *spot_band_name(int band);
 void spot_tune(const struct spot *spot, struct spot_tuning *tuning);

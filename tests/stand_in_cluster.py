@@ -11,7 +11,9 @@ in ~/.config/zbitx/cluster.ini the host is then 127.0.0.1:7300. It asks for a
 callsign as AR-Cluster does, sends the spots below at once, with times a
 minute apart up to now, and then one of them again every few seconds, or none
 if the seconds are 0. Asked for SH/DX/100 it lists six older ones, a quarter of
-an hour apart, in the form DXSpider has for it. What it is sent is printed. The stations are made up.
+an hour apart, in the form DXSpider has for it. A spot sent to it comes back as
+from a cluster, but for one of N0REG,
+which is refused, and of N0ANS, which is not answered. What it is sent is printed. The stations are made up.
 """
 
 import socketserver
@@ -80,6 +82,13 @@ class Caller(socketserver.StreamRequestHandler):
             if said.upper() == "SH/DX/100":
                 for i, spot in enumerate(LISTED):
                     self.wfile.write(listed_line(spot, time.time() - 900 * i - 780).encode())
+            if said.upper().startswith("DX "):
+                words = said.split(None, 3) + [""]
+                if words[2] == "N0REG":
+                    self.wfile.write(b"Sorry, your callsign is not registered here\r\n")
+                elif words[2] != "N0ANS":
+                    self.wfile.write(spot_line(("N0CALL", float(words[1]), words[2],
+                                                words[3]), time.time()).encode())
 
 
 class Cluster(socketserver.ThreadingTCPServer):

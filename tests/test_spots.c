@@ -113,6 +113,33 @@ static void check_list(void) {
 	expect(!reads("Last login 25-Dec-2026 1432Z from <somewhere>"), "nor a greeting with a date");
 }
 
+static int writes(const char *dx, const char *khz, const char *comment, const char *wanted) {
+	char line[SPOT_LINE_ROOM];
+	const char *why = NULL;
+	int is_written = spot_write(dx, khz, comment, line, sizeof(line), &why);
+
+	if (wanted == NULL)
+		return !is_written && why != NULL && line[0] == 0;
+	return is_written && !strcmp(line, wanted);
+}
+
+static void check_writing(void) {
+	printf(" one to send\n");
+	expect(writes("ja1abc", "14025", " CW 599 ", "DX 14025.0 JA1ABC CW 599"), "a spot");
+	expect(writes("EA8/DL1ABC", "7012.36", "", "DX 7012.4 EA8/DL1ABC"),
+		"with no comment, and the frequency to a tenth");
+	expect(writes("K1ABC", "14025.0", "a\r\nDX 1 b", "DX 14025.0 K1ABC aDX 1 b"),
+		"a line's end in the comment is left out");
+	expect(writes("K1ABC", "14025.0", "1234567890123456789012345678901234567890",
+		"DX 14025.0 K1ABC 123456789012345678901234567890"), "a long comment is cut");
+	expect(writes("", "14025.0", "CW", NULL), "none without a callsign");
+	expect(writes("HELLO", "14025.0", "CW", NULL), "nor with a word for one");
+	expect(writes("K1 ABC", "14025.0", "CW", NULL), "nor with a space in it");
+	expect(writes("K1ABC", "", "CW", NULL), "nor without a frequency");
+	expect(writes("K1ABC", "14.025", "CW", NULL), "nor with one in MHz");
+	expect(writes("K1ABC", "14400.0", "CW", NULL), "nor with one outside the bands");
+}
+
 static void check_times(void) {
 	printf(" the time\n");
 	expect(reads("DX de K1ABC: 14195.0 ZL2XX 2350Z")
@@ -360,6 +387,7 @@ int main(void) {
 
 	check_lines();
 	check_list();
+	check_writing();
 	check_times();
 	check_modes();
 	check_tuning();
