@@ -50,14 +50,18 @@ The weights of the networks, 112 MB of numbers as C:
     rade_enc_data.c     rade_dec_data.c         version 1
     rade_enc_v2_data.c  rade_dec_v2_data.c      version 2
 
-FreeDV says version 2's waveform and weights may still change, and that a
-later version will not work with this one. So they are not kept in git, to
+FreeDV said, when these were taken, that version 2's waveform and weights
+might still change. So they are not kept in git, to
 be carried in its history for ever; setup/fetch_rade_weights.sh fetches
 them from the commit named above and checks each against its SHA-256. The
 build says so if they are not there.
 
-For the same reason this is not to go on the air for operators until
-FreeDV releases version 2: rade_c's README asks that it not.
+FreeDV released version 2 on 22 December 2026, as rade_c 2.0.0 and in
+freedv-gui 3.0, and says that neither version's signal will change any more.
+The files here were compared with rade_c 2.0.0's: the weights of version 2 are
+the same numbers, and its transmitter sends the same. Its receiver has since
+gained a timing loop of FreeDV's own and a detector of a wrong carrier, which
+are not here.
 
 To move to a newer rade_c: copy the same files from it, change the commit
 here and the commit and the sums in setup/fetch_rade_weights.sh, fetch,

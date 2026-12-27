@@ -14,12 +14,14 @@
 //
 // TWO MODES
 //
-// RADE1 is version 1, the one FreeDV has released, which operators use on
-// the air with freedv-gui 2: it is how the radio talks to them. RADE2 is
-// version 2, FreeDV's next, without the pilots of version 1 and narrower.
-// FreeDV says version 2's signal may still change, and asks that it not go
-// on the air until they release it; RADE2 is for the bench and for trying
-// between our own stations until then.
+// RADE1 is version 1, which operators use on the air with freedv-gui 2: it is
+// how the radio talks to them. RADE2 is version 2, without the pilots of
+// version 1 and narrower, which freedv-gui 3.0 has in version 1's place since
+// 22 December 2026. The two do not decode one another. FreeDV asked that
+// version 2 not go on the air until they released it; now they have, as
+// rade_c 2.0.0, and say that its signal will not change any more. The code
+// here is older, of October, but its weights are the same numbers as the
+// release's, and so is what it sends.
 //
 // The author asked first, on 6 October 2026, for version 2 alone: version
 // 1 searches for a signal all the while it hears none, and that search
@@ -77,9 +79,13 @@
 //
 // WHICH SIDEBAND
 //
-// The upper above 10 MHz and the lower below, as for speech, and as
-// FreeDV's operators have it. core_sdr.c chooses when it is asked for the
+// RADE1 is on the upper above 10 MHz and the lower below, as speech is, and
+// as FreeDV's operators have it. core_sdr.c chooses when it is asked for the
 // mode, and radio.c asks again when the frequency crosses 10 MHz.
+//
+// RADE2 is on the upper on every band. It was as RADE1 is until FreeDV 3.0
+// made USB the standard for version 2, on 22 December 2026; a station on the
+// other sideband is not decoded at all. KK4DAS asked for the change.
 //
 // HOW AN OVER BEGINS AND ENDS
 //

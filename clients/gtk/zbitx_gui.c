@@ -4247,12 +4247,13 @@ static void passband(int *low_hz, int *high_hz, int *tuned_hz) {
 		*low_hz = -VOICE_LOW_HZ - bw_voice;
 		*high_hz = -VOICE_LOW_HZ;
 	}
-	// RADE1's and RADE2's passband is fixed, and on the band's sideband,
-	// the lower below 10 MHz, as speech's is; modems/modem_rade.c says why
+	// RADE1's and RADE2's passband is fixed. RADE1's is on the band's
+	// sideband, the lower below 10 MHz, as speech's is, and RADE2's always
+	// on the upper; modems/modem_rade.c says why
 	if (!strcmp(mode, "RADE1") || !strcmp(mode, "RADE2")) {
 		*low_hz = RADE_LOW_HZ;
 		*high_hz = RADE_HIGH_HZ;
-		if (atoi(value_of("FREQ")) < LOWER_SIDEBAND_BELOW_HZ) {
+		if (!strcmp(mode, "RADE1") && atoi(value_of("FREQ")) < LOWER_SIDEBAND_BELOW_HZ) {
 			*low_hz = -RADE_HIGH_HZ;
 			*high_hz = -RADE_LOW_HZ;
 		}
