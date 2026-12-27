@@ -46,6 +46,43 @@ meter shows the power and the SWR.
   The carrier alone is a quarter of the power at the peaks of full
   modulation, which is as far as MIC can take it.
 
+### A voice clip
+
+To the right of RX are three buttons for one voice clip, in USB, LSB, AM,
+RADE1 and RADE2:
+
+- **CLIP REC** records your microphone, for a minute at most. Tap it again to
+  stop. Your voice is drawn where the spectrum was, as it is when you transmit,
+  and as tall: set **MIC** by it. The speaker is silent meanwhile, and the PTT does not transmit: if
+  your microphone is live only with the PTT held, hold it. A new clip takes
+  the place of the last, unless it is shorter than half a second.
+- **CLIP HEAR** plays the clip in the speaker, and not on the air.
+- **CLIP SEND** transmits the clip, and goes back to receive at its end. It is
+  red while it does. **RX** stops it at once. If you press the PTT, the clip
+  stops and you are live.
+
+While one of the three is at work it shows the seconds, and a tap on any of
+them stops it. The clip is kept when the radio is switched off. It is as loud
+on the air as you were when you recorded it: MIC counts then, and DRIVE when
+it is sent.
+
+### Recording a contact
+
+**RECORD**, the last button of the row, records both sides of a contact in one
+file: what you hear while the radio receives, and your voice while it
+transmits. Tap it again to stop. It is there in CW too, and a recording goes
+on through any change of band or mode.
+
+**SET**, then **RECORDINGS**, on the radio's own screen, lists them. A tap on
+one plays it in the speaker and another tap stops it. **DELETE** asks
+**SURE?**, and a tap on that deletes the file. Recordings cannot be
+transmitted.
+
+The files are in `data/recordings` in the radio's folder, and are named by the
+time in UTC, the frequency and the mode: `20261226_143012_14249kHz_USB.wav`. An
+hour takes 115 MB, and each hour has a file of its own. Recording stops when
+less than 1 GB is free on the drive.
+
 ## CW and CWR
 
 ![CW on 40 metres, with the macros on the bottom row](images/window-cw.png)

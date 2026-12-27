@@ -68,7 +68,8 @@
 //
 // While the radio transmits there is no spectrum, and in its place the
 // client is sent, as often, the envelope of what is being sent, to draw as
-// an oscilloscope would:
+// an oscilloscope would. It is sent the microphone's in the same way while a
+// voice clip is recorded:
 //
 //     MODULATION 00030a1f...
 //

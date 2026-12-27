@@ -70,6 +70,18 @@ The group VOICE. Shown in USB, LSB and AM.
 
 The bottom row also has the TX and RX buttons, which set **TX** ON and OFF.
 
+### The recorder (group RECORDER)
+
+Worked by the last four buttons of the bottom row, in USB, LSB, AM, RADE1 and
+RADE2; RECORD is there in CW and CWR too. LISTEN is worked by SET, RECORDINGS.
+
+| Control | Values | Starts at | Kept | What it does |
+|---|---|---|---|---|
+| **CLIP** | IDLE / REC / HEAR / SEND | IDLE | No | What is being done with the voice clip: recorded, played in the speaker, or transmitted. It goes back to IDLE when that is done, and IDLE stops it. |
+| **CLIP_SECONDS** | 0–60 | 0 | The clip is | How long the clip is, 0 for none. It cannot be set. |
+| **RECORD** | OFF / ON | OFF | No | Whether a contact is being recorded, both sides. |
+| **LISTEN** | text | empty | No | The recording being played in the speaker. |
+
 ## CW: CW and CWR
 
 The group CW. Shown in CW and CWR. The GTK client lists them in this order:

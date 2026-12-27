@@ -17,6 +17,7 @@ read:
 | `radio.c` | The radio's own controls: `FREQ`, `BAND`, `MODE` and the rest |
 | `tools/sdr.c` | The program that opens the port, sends the spectrum and owns the program's own controls |
 | `rtp_audio.c`, `rtp_microphone.c`, `rtp_voip.c` | The sound streams |
+| `recorder.c` | Recording a contact, and the voice clip |
 | `clients/gtk/zbitx_gui.c` | The GTK client, a complete client |
 | `clients/remote/zbitx_remote.c` | The gateway: one more client of `sdr` on 127.0.0.1 |
 
@@ -437,6 +438,10 @@ table is the list in the source when this chapter was written, for reference.
 | RADIO | `TX` | choice | `OFF/ON` | Refused in modes that do not transmit. See "Transmitting" below. |
 | VOICE | `MIC` | number | 0–100 | |
 | VOICE | `BW_VOICE` | number | 300–3000, step 50 | `modems/modem_ssb.c` |
+| RECORDER | `RECORD` | choice | `OFF/ON` | A contact recorded, both sides. `recorder.c` |
+| RECORDER | `CLIP` | choice | `IDLE/REC/HEAR/SEND` | The voice clip. `SEND` transmits it, and the radio then says `TX ON`, and at the end `CLIP IDLE` and `TX OFF`. REC and SEND are refused in a mode that does not transmit speech, and all three while the radio transmits. |
+| RECORDER | `CLIP_SECONDS` | number | 0–60 | How long the clip is, 0 for none. Cannot be set. |
+| RECORDER | `LISTEN` | text | | A file of `data/recordings` to play in the speaker, empty for none |
 | STATION | `MYCALLSIGN`, `MYGRID` | text | | |
 | STATION | `FT8_OPS` | choice | `NORMAL/RUNNING/POUNCING` | `ft8_qso.c` |
 | STATION | `FT8_REPLY` | choice | `RR73/RRR` | |
@@ -553,6 +558,10 @@ two tones of 2TONE come to about 107. So the 400 points cover a fifth of a
 second. They are in the order the core keeps them, which goes round in a
 ring: the newest point is somewhere in the line, and the oldest follows it.
 The source does not mark where the newest point is.
+
+While `CLIP` is `REC` the same line comes, with `TX` `OFF`: the envelope of
+the speech being recorded, to the scale it would have if it were sent in USB
+or LSB. A client that draws what it is sent need do nothing about it.
 
 ---
 

@@ -257,6 +257,7 @@
 #include "rtp_audio.h"
 #include "rtp_microphone.h"
 #include "rtp_voip.h"
+#include "recorder.h"
 #include "ft8_qso.h"
 #include "logger.h"
 #include "messages.h"
@@ -337,6 +338,8 @@
 #define MODULATION_POINTS (MOD_MAX / 2)
 #define MODULATION_FULL_SCALE 50
 #define MODULATION_HIGHEST 255
+_Static_assert(RECORDER_ENVELOPE_POINTS == MODULATION_POINTS,
+	"a clip's envelope has as many points as the transmitter's");
 // the panel is sent the envelope as often as the clients are
 #define MODULATION_EVERY_MS 100
 
@@ -969,8 +972,14 @@ static void spectrum_line_fill(void) {
 	}
 }
 
-// the envelope of what is being sent, for the clients and the panel to
-// draw where the spectrum was: of each half millisecond's least and
+// whether the envelope is shown and not the spectrum: while the radio
+// transmits, and while a voice clip is taken from the microphone
+static int is_envelope_shown(void) {
+	return !strcmp(control_get("TX"), "ON") || recorder_is_taking_clip();
+}
+
+// the envelope of what is being sent, or of the clip being taken, for the
+// clients and the panel to draw where the spectrum was: of each half millisecond's least and
 // greatest, the one further from zero, with 255 for the top of zbitxv2's
 // picture and for anything over it
 static void modulation_line_fill(void) {
@@ -979,6 +988,10 @@ static void modulation_line_fill(void) {
 	int greatest;
 	int level;
 
+	if (recorder_is_taking_clip()) {
+		memcpy(client_modulation_line, recorder_clip_envelope(), MODULATION_POINTS);
+		return;
+	}
 	for (point = 0; point < MODULATION_POINTS; point++) {
 		least = -mod_display[2 * point];
 		greatest = mod_display[2 * point + 1];
@@ -1018,7 +1031,7 @@ static void panel_modulation_fill(void) {
 static void spectrum_send(long now) {
 	if (!is_sending_spectrum || now < next_spectrum_ms)
 		return;
-	if (!strcmp(control_get("TX"), "ON")) {
+	if (is_envelope_shown()) {
 		next_spectrum_ms = now + MODULATION_EVERY_MS;
 		panel_modulation_fill();
 		panel_set_bytes(LINK_MODULATION, panel_modulation_line,
@@ -1041,7 +1054,7 @@ static void client_spectrum_send(long now) {
 	if (now < next_client_spectrum_ms || !server_wants_spectrum())
 		return;
 	next_client_spectrum_ms = now + CLIENT_SPECTRUM_EVERY_MS;
-	if (!strcmp(control_get("TX"), "ON")) {
+	if (is_envelope_shown()) {
 		client_modulation_send();
 		return;
 	}
@@ -1500,6 +1513,8 @@ static void measure_update(long now) {
 
 static void on_control_changed(const struct control *c, int origin) {
 	server_broadcast(c, origin);
+	if (!strcmp(c->name, "TX"))
+		recorder_tx_changed(!strcmp(c->value, "ON"));
 	if (origin != ORIGIN_PANEL)
 		panel_controls_changed(c);
 	settings_changed(c, now_ms());
@@ -1785,13 +1800,34 @@ static int is_ptt_mode(void) {
 		|| !strcmp(mode, "2TONE") || !strcmp(mode, "RADE1") || !strcmp(mode, "RADE2");
 }
 
+static void stop_sending_clip(void) {
+	if (recorder_is_sending_clip())
+		recorder_stop_clip();
+}
+
 // the PTT, or a modem with something to send, puts the radio in transmit
 // and takes it out again, and no transmission is let run past TX_LIMIT_MS
 static void follow_ptt(long now) {
 	static int was_held;
+	static int is_ptt_for_clip;
 	const struct modem *m;
 	int is_held = is_ptt_held(now) && is_ptt_mode();
 	int is_keyed;
+
+	// while a voice clip is recorded the PTT does not key the radio, nor
+	// after it until it has been let go: recorder.c says why
+	if (is_held && recorder_is_taking_clip())
+		is_ptt_for_clip = 1;
+	if (!is_held)
+		is_ptt_for_clip = 0;
+	if (is_ptt_for_clip)
+		is_held = 0;
+	// a clip being sent is the PTT held, and the PTT itself takes over
+	// from it
+	if (is_held)
+		stop_sending_clip();
+	if (recorder_is_sending_clip())
+		is_held = 1;
 
 	// a modem that ends its over with something of its own is told when
 	// the PTT that keyed the radio is let go, and may then keep the radio
@@ -1812,6 +1848,9 @@ static void follow_ptt(long now) {
 		if (is_keyed && !is_ptt_to_be_let_go) {
 			set_setting("TX", "ON", ORIGIN_NONE);
 			is_ptt_transmitting = 1;
+			// refused: the clip is not to ask again and again
+			if (strcmp(control_get("TX"), "ON"))
+				stop_sending_clip();
 		}
 		return;
 	}
@@ -1953,6 +1992,7 @@ static void main_loop(void) {
 		record_save();
 		tx_record_save();
 		play_fill();
+		recorder_poll(now_ms());
 		follow_ptt(now_ms());
 		follow_voip(now_ms());
 		panel_poll(now_ms(), on_panel_record, on_panel_bytes);
@@ -2052,6 +2092,9 @@ int main(int argc, char **argv) {
 	panel_log_open(LOGBOOK_FILE);
 	ft8_qso_open();
 	logger_open();
+	recorder_on_say(panel_say);
+	if (recorder_open(RECORDER_FOLDER, RECORDER_CLIP_FILE) < 0)
+		printf("nothing can be recorded: the recorder did not open\n");
 	settings_set_extras(radio_save_bands, radio_load_band);
 	settings_load(SETTINGS_FILE);
 	control_on_change(on_control_changed);
@@ -2083,6 +2126,7 @@ int main(int argc, char **argv) {
 	signal(SIGHUP, on_signal);
 	main_loop();
 	set_setting("TX", "OFF", ORIGIN_NONE);
+	recorder_close();
 	settings_save();
 	report();
 	server_close();
