@@ -293,14 +293,20 @@ static gpointer write_settings(gpointer copy) {
 	return NULL;
 }
 
+// g_memdup2() would do for the copy, but is not in the GLib of the Raspberry
+// Pi OS before bookworm, where the window then did not build
 static gboolean on_save_due(gpointer unused) {
+	struct cluster_settings *copy;
+
 	(void)unused;
 	if (g_atomic_int_get(&is_writing))
 		return G_SOURCE_CONTINUE;
 	if (writer != NULL)
 		g_thread_join(writer);
 	g_atomic_int_set(&is_writing, 1);
-	writer = g_thread_new("cluster.ini", write_settings, g_memdup2(&settings, sizeof(settings)));
+	copy = g_new(struct cluster_settings, 1);
+	*copy = settings;
+	writer = g_thread_new("cluster.ini", write_settings, copy);
 	save_due = 0;
 	return G_SOURCE_REMOVE;
 }
