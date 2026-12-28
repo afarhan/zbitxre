@@ -274,6 +274,11 @@
 // and the window has not yet is the terminal behind TERM, which is shown
 // dim and does nothing. The window has no MENU button.
 //
+// The window running on the radio's own screen can put the station on FreeDV
+// Reporter in RADE1 and RADE2, reporter.c. FREEDV_REPORTER in CONNECTIONS is its
+// switch, and FREEDV_STATUS under it is what has come of it. A window on
+// another computer has neither, so that a station is never reported twice.
+//
 // A control has its name over its value, in cyan, in the middle of its
 // tile with a little room above it: the author found the names too small
 // and too faint in grey at the tiles' corners. The frequency's two lines
@@ -502,6 +507,7 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "reporter.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -802,6 +808,9 @@ static const char *const column_names[COLUMN_BUTTONS] = { "LOG", "SET", "TERM", 
 #define RADE_NOBODY "--"
 #define RADE_HEARD_SAID "RADE2 heard: "
 #define CALLSIGN_CONTROL "MYCALLSIGN"
+#define REPORTER_ROW "FREEDV_REPORTER"
+#define REPORTER_STATUS_ROW "FREEDV_STATUS"
+#define REPORTER_FILE "freedv.ini"
 // what the sbitx's control knob changes while the frequency is selected
 #define VOLUME_CONTROL "AUDIO"
 #define WINDOW_NAME "zbitx"
@@ -2108,6 +2117,7 @@ static void take_radio_frequency(int hz) {
 	dial_hz = hz;
 	if (is_offset("RIT"))
 		dial_hz -= atoi(value_of("RIT_DELTA"));
+	reporter_tuned(dial_hz);
 	// a VFO never used is put here once, and does not follow after
 	if (vfo_dial_hz[vfo_in_waiting()] == 0)
 		vfo_dial_hz[vfo_in_waiting()] = dial_hz;
@@ -2127,6 +2137,7 @@ static void handle_line(const char *name, char *value) {
 
 	// the logbook's window takes what is its own of every line
 	logbook_window_took(name, value);
+	reporter_took(name, value);
 	if (!strcmp(name, "LOG") || !strcmp(name, "LOG_LIST"))
 		return;
 
@@ -2237,6 +2248,7 @@ static void disconnect(const char *why) {
 	g_clear_object(&reader);
 	writer = NULL;
 	g_clear_object(&connection);
+	reporter_radio_lost();
 	through = NOT_THROUGH;
 	snprintf(text, sizeof(text), "%s: %s; trying again", radio_name, why);
 	show_status(text);
@@ -3799,6 +3811,39 @@ static GtkWidget *create_wifi_key_page(void) {
 }
 
 // the two screens' rows, made afresh each time they are shown. The
+static void act_on_reporter_row(gpointer unused) {
+	int is_kept = reporter_switch();
+
+	(void)unused;
+	fill_settings();
+	if (reporter_is_on())
+		show_status("your callsign, grid and frequency are now public, at qso.freedv.org");
+	else
+		show_status("the station is off FreeDV Reporter");
+	if (!is_kept)
+		show_warning("FREEDV_REPORTER could not be kept for the next start");
+}
+
+static void show_reporter(void) {
+	if (is_page_shown(PAGE_CONNECTIONS))
+		fill_settings();
+}
+
+static void add_reporter_rows(void) {
+	GtkWidget *value;
+	GtkWidget *row = list_row_new(REPORTER_ROW, &value);
+	const char *said = "OFF";
+
+	if (reporter_is_on())
+		said = "ON";
+	gtk_label_set_text(GTK_LABEL(value), said);
+	page_row_add(connections_list, row, act_on_reporter_row, NULL);
+	row = list_row_new(REPORTER_STATUS_ROW, &value);
+	gtk_label_set_text(GTK_LABEL(value), reporter_status());
+	gtk_label_set_ellipsize(GTK_LABEL(value), PANGO_ELLIPSIZE_END);
+	page_row_add(connections_list, row, NULL, NULL);
+}
+
 // settings: the radio's texts and choices in the group STATION, and a row
 // that opens the connections. The connections: the switches in the group
 // CONNECTIONS, and what the radio says of its link to my.sbitx.net
@@ -3827,6 +3872,8 @@ static void fill_settings(void) {
 
 	empty_list(connections_list);
 	fill_with_group(connections_list, CONNECTIONS_GROUP);
+	if (is_on_the_radio())
+		add_reporter_rows();
 	// what the radio says of being reached from afar, and of VoIP: shown,
 	// and selected only to bring it into view
 	for (i = 0; i < known_count; i++) {
@@ -5394,6 +5441,14 @@ static GtkWidget *create_window(void) {
 	return window;
 }
 
+static void begin_reporter(void) {
+	char *path = g_build_filename(g_get_user_config_dir(), "zbitx", REPORTER_FILE, NULL);
+
+	if (is_on_the_radio())
+		reporter_begin(path, show_reporter);
+	g_free(path);
+}
+
 int main(int argc, char **argv) {
 	GtkWidget *window;
 	const char *seen = getenv(SEEN_ENV);
@@ -5432,6 +5487,7 @@ int main(int argc, char **argv) {
 	window = create_window();
 	gtk_widget_show_all(window);
 	show_values();
+	begin_reporter();
 
 	g_timeout_add(CLOCK_SHOWN_EVERY_MS, show_clock, NULL);
 	open_knobs();
@@ -5439,5 +5495,6 @@ int main(int argc, char **argv) {
 	try_to_connect();
 	g_timeout_add(SILENCE_LOOKED_AT_EVERY_MS, on_silence_looked_at, NULL);
 	gtk_main();
+	reporter_end();
 	return 0;
 }

@@ -176,6 +176,22 @@ into the over, and later if the signal is weak. It stays while the signal
 fades and comes back. With MYCALLSIGN empty nothing
 is sent. RADE1 has no callsigns here.
 
+### FreeDV Reporter
+
+[qso.freedv.org](https://qso.freedv.org) lists the stations that are on the
+air with FreeDV. To be on it, turn **FREEDV_REPORTER** ON in SET, CONNECTIONS,
+on the radio's own screen. It is OFF until you do, and stays as you leave it.
+
+**The list is public.** While the radio is in RADE1 or RADE2 it shows your
+callsign, your grid as you typed it in MYGRID, your frequency, when you
+transmit, and in RADE2 whom you hear and how strongly. Six characters of a
+grid place you within a few miles; type four in MYGRID if that is too close.
+
+You are on the list a few seconds after choosing RADE1 or RADE2, and off it when
+you leave them, close the GTK client, or turn the switch OFF. **FREEDV_STATUS**,
+under the switch, says ON THE LIST when you are, and otherwise why not. If the
+FreeDV program is reporting for you on another computer, use one or the other.
+
 ## VOIP
 
 ![VOIP: the switch VOIP and BREAK_IN in the list](images/window-voip.png)
@@ -270,7 +286,10 @@ CONNECTIONS is what the radio has to do with the world outside it:
 - **BLUETOOTH**: ON plays the radio's sound into a paired Bluetooth
   earphone or speaker;
 - **CAT**: ON lets other programs on your network set the frequency and
-  mode and key the radio, through Hamlib's NET rigctl.
+  mode and key the radio, through Hamlib's NET rigctl;
+- **FREEDV_REPORTER**: ON puts you on the public list at qso.freedv.org while
+  you are in RADE1 or RADE2 (see FreeDV Reporter, above). It and
+  **FREEDV_STATUS** are only on the radio's own screen.
 
 Under the switches are what the radio has to say of each, which can be read
 but not changed: **REMOTE_STATUS** (ONLINE and the radio's name when all is

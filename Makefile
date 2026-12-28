@@ -94,6 +94,10 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_sbitxv3 $(BUILD)/test_sha256 $(BUILD)/test_rtp_audio \
 	$(BUILD)/test_rtp_microphone $(BUILD)/test_rtp_voip $(BUILD)/test_telephone $(BUILD)/test_cat \
 	$(BUILD)/test_rade_text $(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty
+# these are the window's, and need GLib. A radio without GLib's headers has no
+# window to build, and goes without them
+GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo \
+	$(BUILD)/test_reporter)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -118,7 +122,7 @@ PANEL_DRIVE  = /media/$(USER)/RPI-RP2
 
 all: $(HOST_TESTS) $(RADIO_TESTS) $(TOOLS) $(REMOTE) data/cw.mc data/jtty.mc
 
-check: $(HOST_TESTS) data/cw.mc data/jtty.mc
+check: $(HOST_TESTS) $(GLIB_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_si5351_math
 	$(BUILD)/test_am
 	$(BUILD)/test_link
@@ -147,6 +151,7 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rade_codec
 	$(BUILD)/test_rade
 	$(BUILD)/test_jtty
+	for t in $(GLIB_TESTS); do $$t || exit 1; done
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
@@ -359,12 +364,16 @@ gui: $(GUI)
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
+# the station on FreeDV Reporter
+REPORTER_PARTS = clients/gtk/reporter.c clients/gtk/reporter_link.c
+REPORTER_HEADERS = $(REPORTER_PARTS:.c=.h)
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
+	$(REPORTER_PARTS) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
+		clients/gtk/logbook_window.h clients/gtk/keyboard.h $(REPORTER_HEADERS) wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm
@@ -396,6 +405,12 @@ $(BUILD)/test_rtp_microphone: tests/test_rtp_microphone.c rtp_microphone.c rtp_m
 $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_microphone.c \
 		rtp_microphone.h rtp_audio.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
+
+# its waits for a mode or a dial to settle are short here
+$(BUILD)/test_reporter: tests/test_reporter.c $(REPORTER_PARTS) $(REPORTER_HEADERS) | $(BUILD)
+	$(CC) $(CFLAGS) -DMODE_SETTLES_MS=200 -DDIAL_SETTLES_MS=200 -DHEARD_EVERY_MS=100 \
+		-Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
+		tests/test_reporter.c $(REPORTER_PARTS) $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
