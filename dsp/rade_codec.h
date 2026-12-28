@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "rade_text.h"
+
 #define RADE_CODEC_V1 1
 #define RADE_CODEC_V2 2
 
@@ -29,6 +31,7 @@ struct rade_codec;
 struct rade_codec *rade_codec_open(int version);
 void rade_codec_close(struct rade_codec *c);
 
+void rade_codec_tx_set_callsign(struct rade_codec *c, const char *callsign);
 void rade_codec_tx_begin(struct rade_codec *c);
 void rade_codec_tx_analyse(struct rade_codec *c, const int16_t speech[RADE_CODEC_SPEECH_FRAME],
 	float features[RADE_CODEC_FEATURES]);
@@ -46,3 +49,4 @@ int rade_codec_rx_synthesise(struct rade_codec *c, const float features[RADE_COD
 int rade_codec_rx_is_synced(struct rade_codec *c);
 float rade_codec_rx_snr_db(struct rade_codec *c);
 float rade_codec_rx_offset_hz(struct rade_codec *c);
+int rade_codec_rx_callsign(struct rade_codec *c, char callsign[RADE_TEXT_ROOM]);

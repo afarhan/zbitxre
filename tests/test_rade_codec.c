@@ -26,6 +26,9 @@
 // codec gave on the zbitx's Pi Zero 2 W and the laptop alike on 6 October
 // 2026, when the two versions were weighed.
 //
+// With version 2 goes a callsign, as on the air, and it is asked for at the
+// other end; the loss is then measured with it in the signal.
+//
 // It also asks that the receiver finds the signal, that the frame that
 // ends an over is reported, that speech comes out at a level like that
 // which went in, that a second over is found as the first was, and that
@@ -45,6 +48,7 @@
 #define LOSS_EXPECTED_V2 0.082
 #define LOSS_WITHIN 0.1
 #define COMPARED 20
+#define CALLSIGN "KK4DAS"
 #define SPECTRUM 18
 #define PAD_FRAMES 100
 #define CLIP_START 100
@@ -225,6 +229,7 @@ static void test_version(int version, double loss_expected, const int16_t *speec
 	int was_synced;
 	int ends;
 	char said[128];
+	char callsign[RADE_TEXT_ROOM] = "";
 
 	printf(" version %d\n", version);
 	c = rade_codec_open(version);
@@ -242,6 +247,7 @@ static void test_version(int version, double loss_expected, const int16_t *speec
 		sizeof(float));
 
 	// sending: the speech, a frame at a time
+	rade_codec_tx_set_callsign(c, CALLSIGN);
 	began = seconds_of_processor();
 	rade_codec_tx_begin(c);
 	for (f = 0; f < frames_in; f++) {
@@ -268,6 +274,11 @@ static void test_version(int version, double loss_expected, const int16_t *speec
 	frames_out = receive(c, features_out, speech_out, &speech_out_count, &was_synced, &ends);
 	rx_seconds = seconds_of_processor() - began;
 	expect(was_synced, "the receiver finds the signal");
+	if (version == RADE_CODEC_V2)
+		expect(rade_codec_rx_callsign(c, callsign) && !strcmp(callsign, CALLSIGN),
+			"and the callsign that was sent with it");
+	else
+		expect(!rade_codec_rx_callsign(c, callsign), "and no callsign, version 1 having none here");
 	expect(frames_out > frames_in - PAD_FRAMES && frames_out <= frames_in,
 		"and gives nearly as many frames as were sent");
 	loss = frames_out > CLIP_START + CLIP_END

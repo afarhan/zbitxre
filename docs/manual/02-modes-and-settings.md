@@ -169,6 +169,12 @@ bottom row. The list has **SQUELCH**: ON keeps the speaker silent while no
 RADE signal is heard; OFF lets the plain sideband through, which helps when
 tuning a station in by ear.
 
+In RADE2 your callsign goes out with your voice, as it does from FreeDV 3.0:
+set **MYCALLSIGN** in SET. The callsign of the station you hear is written
+above the spectrum in the GTK client, "RADE2 heard: W1AW", about five seconds
+into the over, and later if the signal is weak. With MYCALLSIGN empty nothing
+is sent. RADE1 has no callsigns here.
+
 ## VOIP
 
 ![VOIP: the switch VOIP and BREAK_IN in the list](images/window-voip.png)

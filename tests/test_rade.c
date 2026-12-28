@@ -24,7 +24,8 @@
 // speech and not noise, a vocoder not giving back the samples it was given
 // (what is played before the signal is found, the receiver's own audio of
 // it, a loud buzz, is left out of the comparing);
-// and that when the over ends the receiver lets go.
+// and that when the over ends the receiver lets go. In RADE2 the station's
+// callsign goes with the speech, and RADE_HEARD has to have it.
 //
 // It is done for RADE1 and then for RADE2, in the one radio, as an
 // operator would change from one to the other. What the speaker played is
@@ -67,6 +68,9 @@
 #define SPEAKING_AFTER_FRAMES 30
 #define SYNC_WITHIN_S 2.0
 #define TAIL_MOST_S 1.0
+#define CALLSIGN "KK4DAS"
+#define NAMED_WITHIN_S 8.0
+#define NOBODY "--"
 #define WAV_HEADER_MOST 4096
 #define WHY_ROOM 100
 #define SPEAKER_TO_16_BITS 32000.0
@@ -247,6 +251,7 @@ static void test_mode(const char *mode, const int16_t *speech) {
 	long sent_blocks = 0;
 	long synced_at = -1;
 	long lost_at = -1;
+	long named_at = -1;
 	long said_frames;
 	long heard_frames;
 	long lag = 0;
@@ -293,8 +298,11 @@ static void test_mode(const char *mode, const int16_t *speech) {
 	said_envelope = calloc(blocks_most * BLOCK / ENVELOPE_SAMPLES + 1, sizeof(double));
 	heard_envelope = calloc(blocks_most * BLOCK / ENVELOPE_SAMPLES + 1, sizeof(double));
 	clock_gettime(CLOCK_MONOTONIC, &next_block);
-	for (b = 0; b < 20; b++)
+	for (b = 0; b < 20; b++) {
 		one_block(silence, silence, to_speaker, to_transmitter);
+		modem->wants_tx();
+	}
+	expect(!strcmp(control_get("RADE_HEARD"), NOBODY), "nobody is heard yet");
 
 	// sending: the speech into the microphone, each sample six times
 	expect(control_set("TX", "ON", ORIGIN_NONE, why, sizeof(why)) == 0, "the mode transmits");
@@ -343,6 +351,8 @@ static void test_mode(const char *mode, const int16_t *speech) {
 			printf("          found after %.2f s: %s\n", (double)b * BLOCK / SAMPLE_RATE,
 				control_get("RADE_STATUS"));
 		}
+		if (named_at < 0 && !strcmp(control_get("RADE_HEARD"), CALLSIGN))
+			named_at = b;
 		if (synced_at >= 0 && lost_at < 0 && strncmp(control_get("RADE_STATUS"), "SYNC", 4))
 			lost_at = b;
 	}
@@ -357,6 +367,15 @@ static void test_mode(const char *mode, const int16_t *speech) {
 	snprintf(said, sizeof(said), "it lets go when the over ends (%.2f s after the signal began)",
 		(double)lost_at * BLOCK / SAMPLE_RATE);
 	expect(lost_at > spoken_blocks - 50 && lost_at < transmitted_blocks + 100, said);
+
+	if (!strcmp(mode, "RADE2")) {
+		snprintf(said, sizeof(said), "RADE_HEARD has the callsign %.2f s after the signal began",
+			(double)named_at * BLOCK / SAMPLE_RATE);
+		expect(named_at >= 0 && (double)named_at * BLOCK / SAMPLE_RATE < NAMED_WITHIN_S, said);
+		expect(!strcmp(control_get("RADE_HEARD"), CALLSIGN), "and keeps it when the over has ended");
+	} else {
+		expect(!strcmp(control_get("RADE_HEARD"), NOBODY), "RADE_HEARD names nobody");
+	}
 
 	// is what the speaker played the speech that was said?
 	for (i = 0; i < (long)SPOKEN_S * SPEECH_RATE; i++)
@@ -395,6 +414,9 @@ int main(void) {
 		return EXIT_FAILURE;
 	}
 	radio_open();
+	control_set("MYCALLSIGN", CALLSIGN, ORIGIN_NONE, why, sizeof(why));
+	expect(control_set("RADE_HEARD", "W1AW", ORIGIN_NONE, why, sizeof(why)) != 0,
+		"RADE_HEARD cannot be set");
 	test_mode("RADE1", speech);
 	test_mode("RADE2", speech);
 	teardown();

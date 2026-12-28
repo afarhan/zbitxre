@@ -798,6 +798,9 @@ static const char *const column_names[COLUMN_BUTTONS] = { "LOG", "SET", "TERM", 
 #define RADIO_KEY_CONTROL "RADIO_KEY"
 #define UPDATE_CONTROL "UPDATE"
 #define UPDATE_STATUS_CONTROL "UPDATE_STATUS"
+#define RADE_HEARD_CONTROL "RADE_HEARD"
+#define RADE_NOBODY "--"
+#define RADE_HEARD_SAID "RADE2 heard: "
 #define CALLSIGN_CONTROL "MYCALLSIGN"
 // what the sbitx's control knob changes while the frequency is selected
 #define VOLUME_CONTROL "AUDIO"
@@ -1020,6 +1023,20 @@ static void show_voip_speaker(const char *callsign) {
 	show_status(text);
 	set_class(status_label, "qso", 0);
 	set_class(status_label, "voip", 1);
+}
+
+// whose signal RADE2 hears, for as long as nothing else is said on the line
+static void show_rade_heard(const char *callsign) {
+	char text[TEXT_MAX];
+
+	if (!strcmp(callsign, RADE_NOBODY)) {
+		if (g_str_has_prefix(gtk_label_get_text(GTK_LABEL(status_label)), RADE_HEARD_SAID))
+			show_status("");
+		return;
+	}
+	snprintf(text, sizeof(text), RADE_HEARD_SAID "%s", callsign);
+	set_class(status_label, "qso", 0);
+	show_status(text);
 }
 
 // CW read off the air: the characters join the end of what was read
@@ -2180,6 +2197,10 @@ static void handle_line(const char *name, char *value) {
 	snprintf(k->value, CONTROL_VALUE_MAX, "%s", value);
 	if (!strcmp(name, VOIP_SPEAKER_CONTROL))
 		show_voip_speaker(value);
+	if (!strcmp(name, RADE_HEARD_CONTROL))
+		show_rade_heard(value);
+	if (!strcmp(name, "MODE") && strcmp(value, "RADE2"))
+		show_rade_heard(RADE_NOBODY);
 	if (!strcmp(name, UPDATE_STATUS_CONTROL))
 		update_view_take(value);
 	if (!strcmp(name, "FREQ"))

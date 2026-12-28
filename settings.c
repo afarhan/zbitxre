@@ -57,7 +57,7 @@
 // speaking; the switch VOIP itself is kept, the author's ruling
 static const char *const not_kept[] = { "BAND", "STACK", "TX", "CLOCK", "TIME_SET", "NEW_COOKIE",
 	"UPDATE", "UPDATE_STATUS", "RADIO_KEY", "VOIP_STATUS", "VOIP_SPEAKER", "VOIP_TX",
-	"WIFI_SSID" };
+	"WIFI_SSID", "RADE_HEARD" };
 #define NOT_KEPT ((int)(sizeof(not_kept) / sizeof(not_kept[0])))
 // what the panel measures, the entry being written for the logbook, and
 // what was last said of reaching the radio from afar
