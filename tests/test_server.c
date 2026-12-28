@@ -229,7 +229,9 @@ static void open_a_fresh_logbook(void) {
 		"CREATE TABLE logbook (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, mode TEXT, "
 		"freq TEXT, qso_date TEXT, qso_time TEXT, callsign_sent TEXT, rst_sent TEXT, "
 		"exch_sent TEXT DEFAULT \"\", callsign_recv TEXT, rst_recv TEXT, "
-		"exch_recv TEXT DEFAULT \"\", tx_id TEXT DEFAULT \"\", comments TEXT DEFAULT \"\");",
+		"exch_recv TEXT DEFAULT \"\", tx_id TEXT DEFAULT \"\", comments TEXT DEFAULT \"\", "
+		"grid TEXT DEFAULT '', state TEXT DEFAULT '', qth TEXT DEFAULT '', "
+		"name TEXT DEFAULT '', looked_up TEXT DEFAULT '-');",
 		NULL, NULL, NULL);
 	sqlite3_close(db);
 	logbook_open(LOGBOOK_PATH);
@@ -309,8 +311,8 @@ static void check_the_logbook(int one, int other) {
 	say(one, "log\n");
 	expect(hear_the_log(one, heard) == 2 && !strcmp(log_list_line, "LOG_LIST 2 "),
 		"a client that sends log is told how many entries come, and is sent them");
-	expect(!strcmp(log_entry_line, "LOG 2|2026-10-08|04:45|7015|CW|VU2XZ|599|579"),
-		"an entry is a line as the panel is sent it, its number first");
+	expect(!strcmp(log_entry_line, "LOG 2|2026-10-08|04:45|7015|CW|VU2XZ|599|579|"),
+		"an entry is a line as the panel is sent it, its number first, and the name after it");
 	expect(hear_the_log(other, heard) == 0, "a client that did not ask is sent none");
 
 	say(one, "log vu2\n");
@@ -365,6 +367,175 @@ static int hear_the_adif(int fd, char *all, int room) {
 			strcat(all, heard);
 	}
 	return lines_of(all, "ADIF ");
+}
+
+static struct control log_edit = {
+	.group = "LOGGER", .name = "LOG_EDIT", .kind = CONTROL_CHOICE,
+	.choices = "OFF/ON", .value = "OFF",
+};
+
+static void ask(int fd, const char *line, char *heard) {
+	hear(fd, heard);
+	say(fd, line);
+	server_send_log();
+	hear(fd, heard);
+}
+
+static void log_an_ft8_entry(const char *callsign, const char *grid) {
+	struct logbook_row row;
+
+	memset(&row, 0, sizeof(row));
+	snprintf(row.mode, sizeof(row.mode), "FT8");
+	snprintf(row.freq, sizeof(row.freq), "14074");
+	snprintf(row.qso_date, sizeof(row.qso_date), "2026-10-08");
+	snprintf(row.qso_time, sizeof(row.qso_time), "0600");
+	snprintf(row.rst_sent, sizeof(row.rst_sent), "-10");
+	snprintf(row.rst_recv, sizeof(row.rst_recv), "-12");
+	snprintf(row.exch_recv, sizeof(row.exch_recv), "%s", grid);
+	snprintf(row.callsign_recv, sizeof(row.callsign_recv), "%s", callsign);
+	logbook_add(&row, "VU2ESE");
+}
+
+static int row_has(int id, const char *name, const char *qth) {
+	struct logbook_row row;
+
+	return logbook_get(id, &row) == 0 && !strcmp(row.name, name) && !strcmp(row.qth, qth);
+}
+
+static void check_an_entry_is_edited(int one, int other) {
+	static char heard[HEARD_MAX];
+
+	open_a_fresh_logbook();
+	log_an_entry("G0XYZ", "0440");
+	log_an_entry("VU2XZ", "0445");
+
+	ask(one, "logget 2\n", heard);
+	expect(has(heard, "LOG_FIELD 2 DATE 2026-10-08\nLOG_FIELD 2 TIME 0445\n"
+			"LOG_FIELD 2 FREQ 7015\nLOG_FIELD 2 MODE CW\nLOG_FIELD 2 CALL VU2XZ\n"
+			"LOG_FIELD 2 SENT 599\nLOG_FIELD 2 NR \nLOG_FIELD 2 RECV 579\n"
+			"LOG_FIELD 2 EXCH \nLOG_FIELD 2 GRID \nLOG_FIELD 2 STATE \nLOG_FIELD 2 QTH \n"
+			"LOG_FIELD 2 NAME \nLOG_FIELD 2 COMMENT \nLOG_FIELD_END 2\n"),
+		"logget is answered with every field of the entry, the empty ones too");
+	ask(one, "logget 99\n", heard);
+	expect(has(heard, "ERROR logget the entry is not in the logbook"),
+		"one that is not there is said not to be");
+	ask(one, "logget\n", heard);
+	expect(has(heard, "ERROR logget"), "and so is one with no number");
+
+	ask(one, "logset 2 NAME Ravi\nlogsave 2\n", heard);
+	expect(has(heard, "ERROR logset LOG_EDIT is OFF") && has(heard, "ERROR logsave LOG_EDIT is OFF")
+		&& row_has(2, "", ""), "with LOG_EDIT off an entry is not edited");
+	control_update("LOG_EDIT", "ON");
+	ask(one, "logsave 2\n", heard);
+	expect(has(heard, "ERROR logsave nothing"), "nor is what was refused kept for later");
+
+	ask(one, "logset 2 NAME Ravi K\nlogset 2 QTH New Delhi\n", heard);
+	expect(!has(heard, "ERROR") && row_has(2, "", ""), "with it on fields are set, and wait");
+	ask(other, "logsave 2\n", heard);
+	expect(has(heard, "ERROR logsave nothing") && row_has(2, "", ""),
+		"another client cannot save them");
+	ask(one, "logsave 2\n", heard);
+	expect(has(heard, "LOG_SAVED 2\n") && row_has(2, "Ravi K", "New Delhi"),
+		"logsave writes them together, spaces and all");
+	ask(one, "logsave 2\n", heard);
+	expect(has(heard, "ERROR logsave nothing"), "and once");
+
+	ask(one, "logset 2 QTH Agra\nlogset 2 TIME 2575\nlogsave 2\n", heard);
+	expect(has(heard, "ERROR logset the time") && has(heard, "ERROR logsave a field was refused")
+		&& row_has(2, "Ravi K", "New Delhi"),
+		"if one field is refused none is written");
+	ask(one, "logset 2 QTH Agra\nlogset 1 NAME Ana\nlogsave 1\n", heard);
+	expect(has(heard, "LOG_SAVED 1\n") && row_has(1, "Ana", "")
+		&& row_has(2, "Ravi K", "New Delhi"),
+		"setting a field of another entry forgets those of the one before");
+
+	say(one, "logset 2 QTH Agra\n");
+	say(other, "logset 2 NAME Ravi\nlogsave 2\n");
+	ask(one, "logsave 2\n", heard);
+	expect(row_has(2, "Ravi", "Agra"),
+		"what another client changed meanwhile in another field is not undone");
+	ask(one, "logset 2 QTH\nlogsave 2\n", heard);
+	expect(row_has(2, "Ravi", ""), "a field is emptied");
+
+	ask(one, "logset 2 COLOUR red\n", heard);
+	expect(has(heard, "ERROR logset an entry has no field COLOUR"), "an unknown field is refused");
+	ask(one, "logset 2 CALL A23456789012345678\n", heard);
+	expect(has(heard, "ERROR logset CALL is too long"), "and one too long, not cut short");
+	ask(one, "logset 2 NAME a|b\n", heard);
+	expect(has(heard, "ERROR logset a | cannot"), "and one that would break the entry's line");
+	ask(one, "logsave 2\n", heard);
+	expect(has(heard, "ERROR logsave a field was refused"), "a refusal stands until logsave");
+	ask(one, "logset 2 QTH Agra\nlogdel 2 \nlogsave 2\n", heard);
+	expect(has(heard, "ERROR logsave the entry is not in the logbook"),
+		"an entry deleted meanwhile is not saved");
+
+	hear(other, heard);
+	say(other, "log\n");
+	hear_the_log(other, heard);
+	say(one, "logset 1 CALL VU2XZ\nlogset 1 NAME Ravi\nlogsave 1\n");
+	expect(hear_the_log(other, heard) == 1
+			&& !strcmp(log_entry_line, "LOG 1|2026-10-08|04:40|7015|CW|VU2XZ|599|579|Ravi"),
+		"a client that shows the logbook is sent the list again after an edit, with the name");
+	control_update("LOG_EDIT", "OFF");
+}
+
+// for clients that have just come, so that what another check asked for is
+// not in the way
+static void check_ft8_entries_are_filled_in(int one, int other) {
+	static char heard[HEARD_MAX];
+	struct logbook_row row;
+	int i;
+
+	open_a_fresh_logbook();
+	log_an_entry("G0XYZ", "0440");
+	log_an_ft8_entry("W1AW", "FN31");
+	log_an_ft8_entry("K1ABC", "");
+
+	ask(one, "logwants\n", heard);
+	expect(has(heard, "LOG_WANT 2 W1AW FN31\nLOG_WANT 3 K1ABC \n") && lines_of(heard, "LOG_WANT") == 2,
+		"logwants is answered with the FT8 entries, with the grid heard, and no others");
+	ask(one, "time\n", heard);
+	expect(lines_of(heard, "LOG_WANT") == 0, "each once");
+	log_an_ft8_entry("N0AX", "EM48");
+	server_send_log();
+	hear(one, heard);
+	expect(has(heard, "LOG_WANT 4 N0AX EM48\n") && lines_of(heard, "LOG_WANT") == 1,
+		"and then with each as it is logged");
+	server_send_log();
+	hear(other, heard);
+	expect(lines_of(heard, "LOG_WANT") == 0, "a client that did not ask is told of none");
+
+	ask(one, "logfill 2 NAME Hiram\nlogfill 2 GRID FN31pr\nlogfill 2 STATE CT\n", heard);
+	expect(!has(heard, "ERROR") && logbook_get(2, &row) == 0 && !strcmp(row.name, "Hiram")
+		&& !strcmp(row.grid, "FN31pr") && !strcmp(row.state, "CT"),
+		"logfill fills in details with LOG_EDIT off");
+	ask(one, "logfill 2 NAME Maxim\n", heard);
+	expect(!has(heard, "ERROR") && logbook_get(2, &row) == 0 && !strcmp(row.name, "Hiram"),
+		"but leaves one that is there");
+	ask(one, "logfill 2 CALL N0CALL\nlogfill 2 GRID here\n", heard);
+	expect(has(heard, "ERROR logfill CALL is not a detail") && has(heard, "ERROR logfill the locator"),
+		"and refuses what is not a detail, or not a locator");
+	ask(one, "logdone 2\nlogfill 2 QTH Newington\nlogdone 2\n", heard);
+	expect(has(heard, "ERROR logfill the entry is not one") && has(heard, "ERROR logdone the entry")
+		&& row_has(2, "Hiram", ""), "after logdone the entry is not filled in");
+	ask(one, "logwants\n", heard);
+	expect(!has(heard, "LOG_WANT 2 ") && has(heard, "LOG_WANT 3 K1ABC") && has(heard, "LOG_WANT 4 "),
+		"nor asked for again, and the others are");
+
+	for (i = 0; i < MANY_ENTRIES; i++)
+		log_an_ft8_entry("DL1XYZ", "JO62");
+	hear(other, heard);
+	say(other, "log\nlogwants\nlogget 2\n");
+	hear_the_log(other, heard);
+	say(other, "time\n");
+	hear(other, heard);
+	expect(has(heard, "TIME "),
+		"a client that asks for the list, an entry and what is wanted all at once is served");
+	logbook_close();
+	remove(LOGBOOK_PATH);
+	ask(one, "logget 1\nlogwants\nlogfill 1 NAME A\nlogdone 1\n", heard);
+	expect(has(heard, "ERROR logget") && has(heard, "ERROR logfill") && has(heard, "ERROR logdone"),
+		"without a logbook each is refused");
 }
 
 static void check_the_adif(int one, int other) {
@@ -1295,6 +1466,14 @@ server_send_cw("CQ DE ");
 
 	check_the_logbook(one, other);
 	check_the_adif(one, other);
+	control_register(&log_edit);
+	check_an_entry_is_edited(one, other);
+	close(one);
+	close(other);
+	serve_a_while();
+	one = connect_a_client();
+	other = connect_a_client();
+	check_ft8_entries_are_filled_in(one, other);
 
 	expect(a_stalled_client_is_kept_up_to_date(),
 		"a client that stalls is not dropped, and is sent the last FREQ, not the backlog");

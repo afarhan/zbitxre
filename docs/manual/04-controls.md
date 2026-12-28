@@ -250,7 +250,9 @@ their meters.
 These are the fields of an entry written by hand for a contact in CW or on
 the voice. They are on the LOG screen, not in the main list, and are never
 kept: they are cleared when the entry is saved. FT8 logs its contacts by
-itself.
+itself. Those that begin with LOG_ are in the GTK client only, where they are
+named without it: GRID, STATE, QTH, NAME, COMMENT and EDIT. The login for
+QRZ.com is not a control, and the radio never has it; see chapter 2.
 
 | Control | Values | Starts at | Kept | What it does |
 |---|---|---|---|---|
@@ -259,7 +261,13 @@ itself.
 | **RECV** | text | empty | No | The report you received. |
 | **EXCH** | text | empty | No | The exchange you received: a serial number, a grid or a name. |
 | **NR** | text | empty | No | The exchange you sent, most often a contest serial number. |
-| **LOGGER** | SAVE / WIPE | — | No (action) | SAVE writes the entry to the logbook, in the mode and on the frequency in use, at the radio's time. It needs at least CALL, SENT and RECV, and a clock that is set; otherwise it says what is missing and keeps what was typed. WIPE clears the five fields. |
+| **LOG_GRID** | text | empty | No | The other station's locator, of 4 or 6 characters, such as FN31 or FN31pr. |
+| **LOG_STATE** | text | empty | No | Its state or province. |
+| **LOG_QTH** | text | empty | No | Its town. |
+| **LOG_NAME** | text | empty | No | The operator's name. |
+| **LOG_COMMENT** | text | empty | No | Anything else. |
+| **LOG_EDIT** | OFF / ON | OFF | No | While it is ON, entries in the logbook can be edited. It is OFF each time the radio starts. Deleting an entry does not need it. |
+| **LOGGER** | SAVE / WIPE | — | No (action) | SAVE writes the entry to the logbook, in the mode and on the frequency in use, at the radio's time. It needs at least CALL, SENT and RECV, and a clock that is set; otherwise it says what is missing and keeps what was typed. WIPE clears all the fields. |
 
 ### The service (group SERVICE)
 

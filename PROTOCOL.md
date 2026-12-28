@@ -186,20 +186,65 @@ an entry to a line:
 
     log VU2
     LOG_LIST 2 VU2
-    LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59
-    LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81
+    LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59|Ravi
+    LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81|
 
 The fields are the entry's number, the date and time in UTC, the frequency in
-kHz, the mode, the station, and what was sent and received. From then on the
+kHz, the mode, the station, what was sent and received, and the operator's
+name, which a radio with older software does not send. From then on the
 client is sent the list of its search afresh whenever the logbook changes.
 
 An entry is deleted by its number, with the search it is to answer with:
 
     logdel 972 VU2
 
+An entry is read by its number, a line to a field, the empty ones too:
+
+    logget 972
+    LOG_FIELD 972 DATE 2026-04-08
+    LOG_FIELD 972 TIME 0445
+    ...
+    LOG_FIELD 972 COMMENT
+    LOG_FIELD_END 972
+
+The fields are `DATE`, `TIME`, `FREQ` (in kHz), `MODE`, `CALL`, `SENT`, `NR`,
+`RECV`, `EXCH`, `GRID`, `STATE`, `QTH`, `NAME` and `COMMENT`. The last five are
+the station's details, 63 characters at most; the others hold 15. A comment that
+another program made longer is read cut to 63. A client waits for one entry
+before it asks for the next: if it does not, it may be sent only the last.
+
+An entry is edited a field to a line, and the fields are written together, or
+none of them:
+
+    logset 972 NAME Hiram
+    logset 972 QTH Newington
+    logsave 972
+    LOG_SAVED 972
+
+This is refused unless the control `LOG_EDIT` is `ON`. It is `OFF` whenever the
+radio starts. If any `logset` was refused, `logsave` is too, and all the fields
+are to be sent again. A refusal is an `ERROR` line: `ERROR logset the time is to
+be as 0445`. `logdel` does not need `LOG_EDIT`.
+
+A client that can look stations up fills in what FT8 logged:
+
+    logwants
+    LOG_WANT 973 W1AW FN31
+    logfill 973 NAME Hiram
+    logdone 973
+
+`logwants` is answered with each FT8 entry that has not been looked up, the
+oldest first: its number, the callsign, and the grid heard, if there was one.
+From then on the client is told of each as it is logged. `logfill` writes one of
+the five details, and only where there is none; one that is there is left, and
+that is no error. `logdone` says that the entry has been looked up, whatever was
+found, and after it `logfill` is refused. Entries from before the radio had
+these requests are not asked for. None of this needs `LOG_EDIT`.
+
 An entry is written with the controls of the group `LOGGER`: `CALL`, `SENT`,
 `RECV`, `EXCH` and `NR` are set as any text is, `LOGGER SAVE` logs the entry
-and `LOGGER WIPE` clears them.
+and `LOGGER WIPE` clears them. The details, which are not needed, are `LOG_GRID`,
+`LOG_STATE`, `LOG_QTH`, `LOG_NAME` and `LOG_COMMENT`.
 
 ## The time
 

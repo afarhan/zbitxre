@@ -204,10 +204,69 @@ sent you: a serial number, a grid or a name) and **NR** (what you sent).
 time. **WIPE** clears the fields. **?** looks up CALL in the logbook, to see
 whether you have worked them before.
 
+In the GTK client a second line has the station's details: **GRID**,
+**STATE**, **NAME**, **QTH** and **COMMENT**. An entry needs none of them.
+Type them, or let **LOOKUP** at the end of the line fill them in from QRZ;
+see "Details from QRZ.com" below.
+
 FT8 logs its contacts by itself.
 
-Tap an entry to select it. Entries can be deleted from the front panel's
-LOG screen; the search you made stays as it was.
+**ADIF** saves the whole logbook, the details too, as a file that logging
+programs, LoTW and QRZ read.
+
+The front panel's LOG screen has the first line only. It lists, searches,
+logs and deletes, but does not show the details or edit an entry.
+
+### Opening and editing an entry
+
+![An entry, open, with made-up details](images/window-log-entry.png)
+
+In the GTK client, tap an entry to open it: everything about it is on one
+page. **CANCEL** goes back to the list, where the search you made stays as
+it was.
+
+To change an entry, tick **EDIT** at the top, tap a field and type, then
+press **SAVE**. If something is not right, such as a time of 2561, the radio
+says so beside the title, and what you typed stays to be put right. EDIT is
+not ticked when the radio starts, so that a stray touch changes nothing. It
+stays ticked until you take the tick away or the radio is started again.
+
+**DELETE** takes the entry out of the logbook, after asking. It works
+whether or not EDIT is ticked. On the front panel, entries are deleted from
+the LOG screen.
+
+The first time the radio opens a logbook from before the details were
+added, it keeps a copy of it, `~/zbitxre/data/sbitx.db.before-details`.
+
+### Details from QRZ.com
+
+![The page for the QRZ login](images/window-log-qrz.png)
+
+The GTK client can fill in the details from QRZ.com. It needs an account
+there; without a subscription QRZ leaves some of the details out. Press
+**QRZ** at the top of the logbook, type your user name and password, and
+press **SAVE AND TEST**, which looks up your own callsign to see that the
+login is good. The password is dots; tick **SHOW** to see it as you type. A
+password already saved is never shown. **FORGET** deletes the login.
+
+- **LOOKUP** asks about the callsign in CALL. An entry already in the
+  logbook has a LOOKUP on its page too, for when EDIT is ticked. Nothing is
+  in the logbook until you press SAVE.
+- **FT8 contacts are looked up by themselves** once logged, while the GTK
+  client is running; the logbook need not be open. If QRZ cannot be reached
+  they wait, and are filled in later. FT8 contacts from before the details
+  were added are left alone; LOOKUP does those.
+- Only empty fields are filled. What you typed, or heard on the air, stays.
+- If the station may be away from home, only the name is filled in: that is
+  so for a callsign with a stroke, such as W1AW/4, and when the grid heard
+  is not the one QRZ has.
+- Accents are left off: José becomes Jose.
+
+The password is kept on the computer the GTK client runs on, in
+`~/.config/zbitx/qrz.ini`, as plain text that only your account there can
+read. It is sent to QRZ and to nobody else, not even to the radio.
+
+### On the front panel
 
 In CW, the front panel's LOG screen also has the CW macros, to send while
 you log, and **STOP**, which stops what is being sent.

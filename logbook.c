@@ -18,9 +18,41 @@
 // the callsign of the station that made it, ours, in callsign_sent. It is
 // how a contact made in FT8 is logged; ft8_qso.c says when.
 //
-// The author's rule for a logbook: an entry in it is never changed, but a
-// bad one can be deleted. logbook_delete() takes one out for good, by its
-// number, as zbitxv2 did; nothing here changes an entry.
+// The author's rule for a logbook was that an entry in it is never changed,
+// but a bad one can be deleted. logbook_delete() takes one out for good, by
+// its number, as zbitxv2 did. KK4DAS asked on 27 December 2026 that an entry
+// can be edited too, on this fork.
+//
+// THE DETAILS
+//
+// KK4DAS asked for the other station's locator, state, QTH and operator's
+// name, and for comments, to be kept with an entry. zbitxv2's table has only
+// the comments, so these columns are put on the end of it, where programs
+// that name the columns they want do not see them:
+//
+//     grid, state, qth, name, looked_up
+//
+// looked_up is empty in an entry QRZ.com has not been asked about, "yes" in
+// one it has, and "-" in every entry that was there before the column was.
+//
+// logbook_open() adds the columns to a file that lacks them. It first copies
+// the logbook to a file beside it, sbitx.db.before-details, and never over a
+// copy that is there already: the next is sbitx.db.before-details-2. The
+// columns are added all together or not at all. If either cannot be done the
+// file is left as it was, the logbook works without the details, and
+// logbook_has_details() says 0.
+//
+// logbook_get() reads one entry by its number. logbook_edit() is given the
+// entry as it should be, and writes the fields that differ, in one statement,
+// so that all are written or none. Only what differs is checked and written:
+// an old entry with an odd date can still be given a name, and a comment
+// longer than a row holds is not cut short by an edit of something else.
+// logbook_fault() says what is wrong with a value, before it is written.
+//
+// logbook_to_look_up() gives the FT8 entries that have not been looked up, one
+// after another. logbook_fill() writes a detail in an entry only if there is
+// none and the entry has not been looked up, and logbook_looked_up() says that
+// it now has been; log_requests.c says who asks.
 //
 // logbook_find() gives the newest entries, the newest first, leaving out
 // those marked deleted. Given a callsign, or the beginning of one, it gives
@@ -56,16 +88,20 @@
 // CW, RADE1 and RADE2 are FreeDV's digital voice, and JTTY, which ADIF
 // does not yet have, is MFSK as FT4 is. An exchange that is a grid, as FT8
 // sends, is GRIDSQUARE (ours MY_GRIDSQUARE); any other is SRX_STRING (ours
-// STX_STRING). logbook_count() says how many entries there are.
+// STX_STRING). A record has one GRIDSQUARE: the entry's locator, if it has
+// one, and not the grid in the exchange. The details are STATE, QTH, NAME and
+// COMMENT. logbook_count() says how many entries there are.
 //
 // It needs the SQLite library, as zbitxv2 did.
 //
 // For the thread that owns the controls.
 
 #include <ctype.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <sqlite3.h>
 
@@ -78,11 +114,151 @@
 
 static unsigned long changes;
 
-#define STATEMENT_MAX 300
-#define COLUMNS "id, mode, freq, qso_date, qso_time, rst_sent, exch_sent, " \
-	"callsign_recv, rst_recv, exch_recv"
+#define STATEMENT_MAX 512
+// where a record's fields are in what is selected for it
+#define ADIF_COMMENTS 11
+#define ADIF_GRID 12
+#define ADIF_FIELDS 16
+#define ADIF_COMMENT_MAX 256
+#define COPY_NAME ".before-details"
+#define COPIES_MAX 9
+#define PATH_ROOM 512
+#define PAGES_ALL (-1)
+#define DATE_LENGTH 10
+#define MONTHS 12
+#define FEBRUARY 2
+#define HOURS 24
+#define MINUTES 60
+
+// a column of the table, and where it is in a row
+struct column {
+	const char *name;
+	size_t at;
+	int room;
+	int is_detail;
+};
+
+#define SHORT_COLUMN(field) \
+	{ #field, offsetof(struct logbook_row, field), LOGBOOK_FIELD_MAX, 0 }
+#define DETAIL_COLUMN(field) \
+	{ #field, offsetof(struct logbook_row, field), LOGBOOK_DETAIL_MAX, 1 }
+
+static const struct column columns[] = {
+	SHORT_COLUMN(mode), SHORT_COLUMN(freq), SHORT_COLUMN(qso_date),
+	SHORT_COLUMN(qso_time), SHORT_COLUMN(rst_sent), SHORT_COLUMN(exch_sent),
+	SHORT_COLUMN(callsign_recv), SHORT_COLUMN(rst_recv), SHORT_COLUMN(exch_recv),
+	DETAIL_COLUMN(grid), DETAIL_COLUMN(state), DETAIL_COLUMN(qth), DETAIL_COLUMN(name),
+	DETAIL_COLUMN(comments),
+};
+#define COLUMNS ((int)(sizeof(columns) / sizeof(columns[0])))
+
+// what a file is given that lacks it; comments is lacking only in the files
+// of before zbitxv2
+struct added_column {
+	const char *name;
+	const char *usual;
+};
+
+static const struct added_column added_columns[] = {
+	{ "comments", "" }, { "grid", "" }, { "state", "" }, { "qth", "" }, { "name", "" },
+	{ "looked_up", "-" },
+};
+#define ADDED_COLUMNS ((int)(sizeof(added_columns) / sizeof(added_columns[0])))
 
 static sqlite3 *db;
+static int has_details;
+static int has_comments;
+
+static int has_column(const char *name) {
+	sqlite3_stmt *found = NULL;
+	int is_there = 0;
+
+	if (sqlite3_prepare_v2(db, "select 1 from pragma_table_info('logbook') where name = ?;",
+			-1, &found, NULL) != SQLITE_OK)
+		return 0;
+	sqlite3_bind_text(found, 1, name, -1, SQLITE_TRANSIENT);
+	is_there = sqlite3_step(found) == SQLITE_ROW;
+	sqlite3_finalize(found);
+	return is_there;
+}
+
+static int has_every_column(void) {
+	int i;
+
+	for (i = 0; i < ADDED_COLUMNS; i++) {
+		if (!has_column(added_columns[i].name))
+			return 0;
+	}
+	return 1;
+}
+
+static int copy_to(const char *path) {
+	sqlite3 *copy = NULL;
+	sqlite3_backup *copying;
+	int is_done = 0;
+
+	if (sqlite3_open(path, &copy) == SQLITE_OK) {
+		copying = sqlite3_backup_init(copy, "main", db, "main");
+		if (copying != NULL) {
+			is_done = sqlite3_backup_step(copying, PAGES_ALL) == SQLITE_DONE;
+			if (sqlite3_backup_finish(copying) != SQLITE_OK)
+				is_done = 0;
+		}
+	}
+	if (sqlite3_close(copy) != SQLITE_OK)
+		is_done = 0;
+	if (!is_done)
+		return -1;
+	return 0;
+}
+
+// the copy is made under another name and then given its own, so that a
+// copy cut short is never taken for a whole one
+static int keep_a_copy(const char *path) {
+	char unfinished[PATH_ROOM];
+	char kept[PATH_ROOM];
+	int n;
+
+	if (snprintf(unfinished, sizeof(unfinished), "%s" COPY_NAME ".part", path)
+			>= (int)sizeof(unfinished))
+		return -1;
+	snprintf(kept, sizeof(kept), "%s" COPY_NAME, path);
+	for (n = 2; access(kept, F_OK) == 0; n++) {
+		if (n > COPIES_MAX)
+			return -1;
+		snprintf(kept, sizeof(kept), "%s" COPY_NAME "-%d", path, n);
+	}
+	remove(unfinished);
+	if (copy_to(unfinished) < 0 || rename(unfinished, kept) < 0) {
+		remove(unfinished);
+		return -1;
+	}
+	return 0;
+}
+
+static int add_the_columns(void) {
+	char statement[STATEMENT_MAX];
+	int i;
+
+	if (sqlite3_exec(db, "begin immediate;", NULL, NULL, NULL) != SQLITE_OK)
+		return -1;
+	for (i = 0; i < ADDED_COLUMNS; i++) {
+		if (has_column(added_columns[i].name))
+			continue;
+		snprintf(statement, sizeof(statement),
+			"alter table logbook add column %s text default '%s';",
+			added_columns[i].name, added_columns[i].usual);
+		if (sqlite3_exec(db, statement, NULL, NULL, NULL) != SQLITE_OK) {
+			sqlite3_exec(db, "rollback;", NULL, NULL, NULL);
+			return -1;
+		}
+	}
+	if (sqlite3_exec(db, "commit;", NULL, NULL, NULL) != SQLITE_OK) {
+		sqlite3_exec(db, "rollback;", NULL, NULL, NULL);
+		return -1;
+	}
+	return 0;
+}
 
 // opens the logbook; 0, or -1 if there is no such file. It is not made if
 // it is not there
@@ -92,6 +268,10 @@ int logbook_open(const char *path) {
 		logbook_close();
 		return -1;
 	}
+	if (has_column("id") && !has_every_column() && keep_a_copy(path) == 0)
+		add_the_columns();
+	has_details = has_every_column();
+	has_comments = has_column("comments");
 	return 0;
 }
 
@@ -99,27 +279,71 @@ void logbook_close(void) {
 	if (db != NULL)
 		sqlite3_close(db);
 	db = NULL;
+	has_details = 0;
+	has_comments = 0;
+}
+
+int logbook_has_details(void) {
+	return has_details;
+}
+
+static int is_kept(const struct column *column) {
+	if (!strcmp(column->name, "comments"))
+		return has_comments;
+	return has_details || !column->is_detail;
+}
+
+static char *field_of(struct logbook_row *row, const struct column *column) {
+	return (char *)row + column->at;
+}
+
+static const char *value_in(const struct logbook_row *row, const struct column *column) {
+	return (const char *)row + column->at;
+}
+
+// the columns as a statement selects them, the id first; one the file does
+// not have is an empty text
+static void name_the_columns(char *names, int room) {
+	int used = snprintf(names, room, "id");
+	int i;
+
+	for (i = 0; i < COLUMNS; i++) {
+		if (is_kept(&columns[i]))
+			used += snprintf(names + used, room - used, ", %s", columns[i].name);
+		else
+			used += snprintf(names + used, room - used, ", ''");
+	}
 }
 
 // a column's text, cut to what a field holds; one that is empty in the file
 // is an empty text
-static void take_text(sqlite3_stmt *row, int column, char *field) {
+static void take_text(sqlite3_stmt *row, int column, char *field, int room) {
 	const unsigned char *text = sqlite3_column_text(row, column);
 
 	field[0] = 0;
 	if (text != NULL)
-		snprintf(field, LOGBOOK_FIELD_MAX, "%s", (const char *)text);
+		snprintf(field, room, "%s", (const char *)text);
+}
+
+static void take_row(sqlite3_stmt *found, struct logbook_row *row) {
+	int i;
+
+	row->id = sqlite3_column_int(found, 0);
+	for (i = 0; i < COLUMNS; i++)
+		take_text(found, i + 1, field_of(row, &columns[i]), columns[i].room);
 }
 
 // the statement that finds the entries, with the callsign's beginning put
 // in where the ? is, so that no character in it can be taken for SQL
 static sqlite3_stmt *prepare(const char *also, const char *callsign, int room) {
+	char names[STATEMENT_MAX / 2];
 	char statement[STATEMENT_MAX];
 	sqlite3_stmt *prepared = NULL;
 
+	name_the_columns(names, sizeof(names));
 	snprintf(statement, sizeof(statement),
-		"select " COLUMNS " from logbook where callsign_recv like ? || '%%' %s "
-		"order by id desc limit %d;", also, room);
+		"select %s from logbook where callsign_recv like ? || '%%' %s "
+		"order by id desc limit %d;", names, also, room);
 	if (sqlite3_prepare_v2(db, statement, -1, &prepared, NULL) != SQLITE_OK)
 		return NULL;
 	sqlite3_bind_text(prepared, 1, callsign, -1, SQLITE_TRANSIENT);
@@ -144,16 +368,7 @@ int logbook_find(const char *callsign, struct logbook_row *rows, int room) {
 	if (found == NULL)
 		return -1;
 	while (count < room && sqlite3_step(found) == SQLITE_ROW) {
-		rows[count].id = sqlite3_column_int(found, 0);
-		take_text(found, 1, rows[count].mode);
-		take_text(found, 2, rows[count].freq);
-		take_text(found, 3, rows[count].qso_date);
-		take_text(found, 4, rows[count].qso_time);
-		take_text(found, 5, rows[count].rst_sent);
-		take_text(found, 6, rows[count].exch_sent);
-		take_text(found, 7, rows[count].callsign_recv);
-		take_text(found, 8, rows[count].rst_recv);
-		take_text(found, 9, rows[count].exch_recv);
+		take_row(found, &rows[count]);
 		count++;
 	}
 	sqlite3_finalize(found);
@@ -219,25 +434,38 @@ int logbook_delete(int id) {
 // logbook gives the entry its own. Says the entry's number, or -1 if the
 // logbook is not open or cannot be written
 int logbook_add(const struct logbook_row *row, const char *callsign_sent) {
+	char names[STATEMENT_MAX / 2] = "callsign_sent";
+	char places[STATEMENT_MAX / 4] = "?";
+	char statement[STATEMENT_MAX];
 	sqlite3_stmt *prepared = NULL;
 	int is_done;
+	int place = 1;
+	int i;
 
 	if (db == NULL)
 		return -1;
-	if (sqlite3_prepare_v2(db, "insert into logbook (mode, freq, qso_date, qso_time, "
-			"callsign_sent, rst_sent, exch_sent, callsign_recv, rst_recv, exch_recv) "
-			"values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);", -1, &prepared, NULL) != SQLITE_OK)
+	for (i = 0; i < COLUMNS; i++) {
+		if (!is_kept(&columns[i]))
+			continue;
+		strcat(names, ", ");
+		strcat(names, columns[i].name);
+		strcat(places, ", ?");
+	}
+	// left out, it would be "-", as in the entries of before
+	if (has_details) {
+		strcat(names, ", looked_up");
+		strcat(places, ", ''");
+	}
+	snprintf(statement, sizeof(statement), "insert into logbook (%s) values (%s);", names,
+		places);
+	if (sqlite3_prepare_v2(db, statement, -1, &prepared, NULL) != SQLITE_OK)
 		return -1;
-	sqlite3_bind_text(prepared, 1, row->mode, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 2, row->freq, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 3, row->qso_date, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 4, row->qso_time, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 5, callsign_sent, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 6, row->rst_sent, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 7, row->exch_sent, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 8, row->callsign_recv, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 9, row->rst_recv, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(prepared, 10, row->exch_recv, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(prepared, place++, callsign_sent, -1, SQLITE_TRANSIENT);
+	for (i = 0; i < COLUMNS; i++) {
+		if (is_kept(&columns[i]))
+			sqlite3_bind_text(prepared, place++, value_in(row, &columns[i]), -1,
+				SQLITE_TRANSIENT);
+	}
 	is_done = sqlite3_step(prepared) == SQLITE_DONE;
 	sqlite3_finalize(prepared);
 	if (!is_done)
@@ -327,21 +555,296 @@ static int is_grid(const char *text) {
 	return length == 4 || (isalpha((unsigned char)text[4]) && isalpha((unsigned char)text[5]));
 }
 
+// a record is a line: a line end in a comment would end it
+static void one_line(char *text) {
+	for (; *text != 0; text++) {
+		if (iscntrl((unsigned char)*text))
+			*text = ' ';
+	}
+}
+
+/* one entry, read and edited */
+
+// one entry, or the first, of those a condition with a number in it is true of,
+// those marked deleted left out
+static int get_where(const char *condition, int number, struct logbook_row *row) {
+	static const char *const kinds[] = { "and deleted = 0", "" };
+	char names[STATEMENT_MAX / 2];
+	char statement[STATEMENT_MAX];
+	sqlite3_stmt *found = NULL;
+	int is_there;
+	int i;
+
+	if (db == NULL)
+		return -1;
+	name_the_columns(names, sizeof(names));
+	for (i = 0; found == NULL && i < (int)(sizeof(kinds) / sizeof(kinds[0])); i++) {
+		snprintf(statement, sizeof(statement),
+			"select %s from logbook where %s %s order by id limit 1;", names, condition,
+			kinds[i]);
+		if (sqlite3_prepare_v2(db, statement, -1, &found, NULL) != SQLITE_OK)
+			found = NULL;
+	}
+	if (found == NULL)
+		return -1;
+	sqlite3_bind_int(found, 1, number);
+	is_there = sqlite3_step(found) == SQLITE_ROW;
+	if (is_there)
+		take_row(found, row);
+	sqlite3_finalize(found);
+	if (!is_there)
+		return -1;
+	return 0;
+}
+
+// the entry of that number; 0, or -1 if there is none
+int logbook_get(int id, struct logbook_row *row) {
+	return get_where("id = ?", id, row);
+}
+
+// the next entry after the one numbered so (0 for the first) that FT8 logged
+// and nobody has looked up; 0, or -1 if there is none
+int logbook_to_look_up(int after, struct logbook_row *row) {
+	if (!has_details)
+		return -1;
+	return get_where("id > ? and mode = 'FT8' and looked_up = ''", after, row);
+}
+
+static int are_digits(const char *text, int count) {
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (!isdigit((unsigned char)text[i]))
+			return 0;
+	}
+	return 1;
+}
+
+// 2026-04-08, and a day there is
+static int is_date(const char *text) {
+	static const int days[MONTHS] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	int year, month, day, longest;
+
+	if (strlen(text) != DATE_LENGTH || !are_digits(text, 4) || text[4] != '-'
+			|| !are_digits(text + 5, 2) || text[7] != '-' || !are_digits(text + 8, 2))
+		return 0;
+	year = atoi(text);
+	month = atoi(text + 5);
+	day = atoi(text + 8);
+	if (month < 1 || month > MONTHS)
+		return 0;
+	longest = days[month - 1];
+	if (month == FEBRUARY && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))
+		longest++;
+	return day >= 1 && day <= longest;
+}
+
+// 0445
+static int is_time(const char *text) {
+	if (strlen(text) != TIME_DIGITS || !are_digits(text, TIME_DIGITS))
+		return 0;
+	return atoi(text) / 100 < HOURS && atoi(text) % 100 < MINUTES;
+}
+
+// 7130 or 7130.5
+static int is_frequency(const char *text) {
+	int points = 0;
+	int i;
+
+	for (i = 0; text[i] != 0; i++) {
+		if (text[i] == '.')
+			points++;
+		else if (!isdigit((unsigned char)text[i]))
+			return 0;
+	}
+	return points <= 1 && atof(text) > 0;
+}
+
+// what is wrong with a field's new value, or NULL
+const char *logbook_fault(const char *column, const char *value) {
+	if (!strcmp(column, "callsign_recv") && value[0] == 0)
+		return "the entry needs a callsign";
+	if (!strcmp(column, "mode") && value[0] == 0)
+		return "the entry needs a mode";
+	if (!strcmp(column, "qso_date") && !is_date(value))
+		return "the date is to be as 2026-04-08";
+	if (!strcmp(column, "qso_time") && !is_time(value))
+		return "the time is to be as 0445";
+	if (!strcmp(column, "freq") && !is_frequency(value))
+		return "the frequency is to be in kHz, as 7130";
+	if (!strcmp(column, "grid") && value[0] != 0 && !is_grid(value))
+		return "the locator is to be as FM18 or FM18lv";
+	// the fields of an entry's line have it between them
+	if (strcmp(column, "comments") != 0 && strchr(value, '|') != NULL)
+		return "a | cannot be in it";
+	return NULL;
+}
+
+static int write_the_changes(int id, const struct logbook_row *edited,
+		const int *is_changed) {
+	char statement[STATEMENT_MAX] = "update logbook set ";
+	const char *between = "";
+	sqlite3_stmt *prepared = NULL;
+	int is_done;
+	int place = 1;
+	int i;
+
+	for (i = 0; i < COLUMNS; i++) {
+		if (!is_changed[i])
+			continue;
+		strcat(statement, between);
+		strcat(statement, columns[i].name);
+		strcat(statement, " = ?");
+		between = ", ";
+	}
+	strcat(statement, " where id = ?;");
+	if (sqlite3_prepare_v2(db, statement, -1, &prepared, NULL) != SQLITE_OK)
+		return -1;
+	for (i = 0; i < COLUMNS; i++) {
+		if (is_changed[i])
+			sqlite3_bind_text(prepared, place++, value_in(edited, &columns[i]), -1,
+				SQLITE_TRANSIENT);
+	}
+	sqlite3_bind_int(prepared, place, id);
+	is_done = sqlite3_step(prepared) == SQLITE_DONE;
+	sqlite3_finalize(prepared);
+	if (!is_done || sqlite3_changes(db) != 1)
+		return -1;
+	return 0;
+}
+
+// the entry of that number is made as given, the row's own number not used;
+// 0, also when nothing differs, or -1 with why, and then nothing is changed
+int logbook_edit(int id, const struct logbook_row *edited, char *why, int room) {
+	struct logbook_row now;
+	struct logbook_row wanted = *edited;
+	int is_changed[COLUMNS];
+	const char *fault;
+	int count = 0;
+	int i;
+
+	for (i = 0; wanted.callsign_recv[i] != 0; i++)
+		wanted.callsign_recv[i] = (char)toupper((unsigned char)wanted.callsign_recv[i]);
+	if (logbook_get(id, &now) < 0) {
+		snprintf(why, room, "the entry is not in the logbook");
+		return -1;
+	}
+	for (i = 0; i < COLUMNS; i++) {
+		is_changed[i] = strcmp(value_in(&now, &columns[i]), value_in(&wanted, &columns[i])) != 0;
+		if (!is_changed[i])
+			continue;
+		if (!is_kept(&columns[i])) {
+			snprintf(why, room, "this logbook has no place for the details");
+			return -1;
+		}
+		fault = logbook_fault(columns[i].name, value_in(&wanted, &columns[i]));
+		if (fault != NULL) {
+			snprintf(why, room, "%s", fault);
+			return -1;
+		}
+		count++;
+	}
+	if (count == 0)
+		return 0;
+	if (write_the_changes(id, &wanted, is_changed) < 0) {
+		snprintf(why, room, "the logbook could not be written");
+		return -1;
+	}
+	changes++;
+	return 0;
+}
+
+static const struct column *detail_named(const char *name) {
+	int i;
+
+	for (i = 0; i < COLUMNS; i++) {
+		if (columns[i].is_detail && !strcmp(columns[i].name, name))
+			return &columns[i];
+	}
+	return NULL;
+}
+
+// a column of an entry nobody has looked up is given a value, if it is empty.
+// Says how many entries that was, or -1 if it could not be written
+static int write_if_empty(int id, const char *column, const char *value) {
+	char statement[STATEMENT_MAX];
+	sqlite3_stmt *prepared = NULL;
+	int is_done;
+
+	snprintf(statement, sizeof(statement), "update logbook set %s = ? where id = ? "
+		"and looked_up = '' and ifnull(%s, '') = '';", column, column);
+	if (sqlite3_prepare_v2(db, statement, -1, &prepared, NULL) != SQLITE_OK)
+		return -1;
+	sqlite3_bind_text(prepared, 1, value, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(prepared, 2, id);
+	is_done = sqlite3_step(prepared) == SQLITE_DONE;
+	sqlite3_finalize(prepared);
+	if (!is_done)
+		return -1;
+	return sqlite3_changes(db);
+}
+
+static int is_to_be_looked_up(int id) {
+	struct logbook_row row;
+
+	return has_details && get_where("id = ? and looked_up = ''", id, &row) == 0;
+}
+
+// a detail of an entry nobody has looked up; 0, also when there is one already,
+// which is left, or -1 with why
+int logbook_fill(int id, const char *column, const char *value, char *why, int room) {
+	const char *fault = logbook_fault(column, value);
+	int written;
+
+	if (detail_named(column) == NULL)
+		fault = "it is not a detail";
+	else if (!is_to_be_looked_up(id))
+		fault = "the entry is not one to be looked up";
+	if (fault != NULL) {
+		snprintf(why, room, "%s", fault);
+		return -1;
+	}
+	if (value[0] == 0)
+		return 0;
+	written = write_if_empty(id, column, value);
+	if (written < 0) {
+		snprintf(why, room, "the logbook could not be written");
+		return -1;
+	}
+	if (written > 0)
+		changes++;
+	return 0;
+}
+
+// the entry has been looked up, whatever was found; 0, or -1 with why
+int logbook_looked_up(int id, char *why, int room) {
+	if (!is_to_be_looked_up(id)) {
+		snprintf(why, room, "the entry is not one to be looked up");
+		return -1;
+	}
+	if (write_if_empty(id, "looked_up", "yes") != 1) {
+		snprintf(why, room, "the logbook could not be written");
+		return -1;
+	}
+	return 0;
+}
+
 // the next entry after the one numbered so (0 for the first) as an ADIF
 // record, a line of text without its end. Says the entry's number, 0 if
 // there is none after it, or -1 if the logbook cannot be read
 int logbook_adif_after(int after, char *record, int room) {
-	static const char *const columns =
+	// what of an entry goes into its record, the comments and the details last
+	static const char *const taken =
 		"select id, mode, freq, qso_date, qso_time, callsign_sent, rst_sent, exch_sent, "
-		"callsign_recv, rst_recv, exch_recv, %s from logbook where id > ? %s "
+		"callsign_recv, rst_recv, exch_recv, %s, %s from logbook where id > ? %s "
 		"order by id limit 1;";
-	// the files of before zbitxv2 had neither comments nor deleted
-	static const char *const kinds[][2] = {
-		{ "comments", "and deleted = 0" }, { "comments", "" }, { "''", "" },
-	};
+	static const char *const kinds[] = { "and deleted = 0", "" };
+	const char *comments = "''";
+	const char *details = "'', '', '', ''";
 	char statement[STATEMENT_MAX];
 	sqlite3_stmt *found = NULL;
-	char field[12][LOGBOOK_FIELD_MAX * 4];
+	char field[ADIF_FIELDS][LOGBOOK_FIELD_MAX * 4];
+	char comment[ADIF_COMMENT_MAX];
 	char digits[LOGBOOK_FIELD_MAX];
 	char mhz[LOGBOOK_FIELD_MAX];
 	const char *mode, *submode = "";
@@ -350,8 +853,12 @@ int logbook_adif_after(int after, char *record, int room) {
 
 	if (db == NULL || room < 1)
 		return -1;
+	if (has_comments)
+		comments = "comments";
+	if (has_details)
+		details = "grid, state, qth, name";
 	for (i = 0; found == NULL && i < (int)(sizeof(kinds) / sizeof(kinds[0])); i++) {
-		snprintf(statement, sizeof(statement), columns, kinds[i][0], kinds[i][1]);
+		snprintf(statement, sizeof(statement), taken, comments, details, kinds[i]);
 		if (sqlite3_prepare_v2(db, statement, -1, &found, NULL) != SQLITE_OK)
 			found = NULL;
 	}
@@ -364,17 +871,12 @@ int logbook_adif_after(int after, char *record, int room) {
 		return step == SQLITE_DONE ? 0 : -1;
 	}
 	id = sqlite3_column_int(found, 0);
-	for (i = 1; i < 12; i++) {
-		const unsigned char *text = sqlite3_column_text(found, i);
-
-		char *at;
-
-		snprintf(field[i], sizeof(field[i]), "%s", text != NULL ? (const char *)text : "");
-		// a record is a line: a comment's line ends would end it
-		for (at = field[i]; *at != 0; at++)
-			if (iscntrl((unsigned char)*at))
-				*at = ' ';
+	for (i = 1; i < ADIF_FIELDS; i++) {
+		take_text(found, i, field[i], sizeof(field[i]));
+		one_line(field[i]);
 	}
+	take_text(found, ADIF_COMMENTS, comment, sizeof(comment));
+	one_line(comment);
 	sqlite3_finalize(found);
 
 	record[0] = 0;
@@ -402,9 +904,16 @@ int logbook_adif_after(int after, char *record, int room) {
 	adif_field(record, room, "RST_SENT", field[6]);
 	adif_field(record, room, "RST_RCVD", field[9]);
 	adif_field(record, room, is_grid(field[7]) ? "MY_GRIDSQUARE" : "STX_STRING", field[7]);
-	adif_field(record, room, is_grid(field[10]) ? "GRIDSQUARE" : "SRX_STRING", field[10]);
+	if (!is_grid(field[10]))
+		adif_field(record, room, "SRX_STRING", field[10]);
+	else if (field[ADIF_GRID][0] == 0)
+		adif_field(record, room, "GRIDSQUARE", field[10]);
+	adif_field(record, room, "GRIDSQUARE", field[ADIF_GRID]);
 	adif_field(record, room, "STATION_CALLSIGN", field[5]);
-	adif_field(record, room, "COMMENT", field[11]);
+	adif_field(record, room, "STATE", field[ADIF_GRID + 1]);
+	adif_field(record, room, "QTH", field[ADIF_GRID + 2]);
+	adif_field(record, room, "NAME", field[ADIF_GRID + 3]);
+	adif_field(record, room, "COMMENT", comment);
 	if ((int)strlen(record) + 6 > room)
 		return -1;
 	strcat(record, "<EOR>");

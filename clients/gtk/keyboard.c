@@ -20,7 +20,10 @@
 // air as it is touched.
 //
 // The keys take whatever room they are given, all of one size, but SPACE,
-// which is two keys wide. Their look is the caller's, by the class named.
+// which is two keys wide. Their look is the caller's, by the class named. A key
+// with a word on it, CLOSE or SHIFT, has the class word-key besides, so that the
+// caller can letter it smaller: a word wider than its key makes every key wider,
+// and the window with them.
 //
 // THE FULL KEYBOARD
 //
@@ -134,6 +137,8 @@ static GtkWidget *keys_of(const char *const *rows, const char *key_class, keyboa
 				width = SPACE_COLUMNS;
 			key = gtk_button_new_with_label(key_label(*at, text));
 			gtk_style_context_add_class(gtk_widget_get_style_context(key), key_class);
+			if (*at < ' ' && *at != RUB_OUT_KEY)
+				gtk_style_context_add_class(gtk_widget_get_style_context(key), "word-key");
 			gtk_widget_set_can_focus(key, FALSE);
 			gtk_widget_set_hexpand(key, TRUE);
 			gtk_widget_set_vexpand(key, TRUE);

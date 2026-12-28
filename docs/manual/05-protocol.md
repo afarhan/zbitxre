@@ -190,10 +190,11 @@ radio or the others (`server.c`, "A CLIENT THAT IS SLOW").
 
 ## 3. Requests that are not controls
 
-These words are matched exactly, in lower case, as the whole line (`answer`,
-`log` and `logdel` are followed by more). They are checked before a line is
+These words are matched exactly, in lower case, as the whole line (`answer`
+and the requests that begin with `log` are followed by more). They are checked before a line is
 taken as `NAME value`. Each one affects only the client that sent it, except
-`answer` and `logdel`, whose effects reach the radio.
+`answer`, `logdel`, `logsave`, `logfill` and `logdone`, whose effects reach the
+radio.
 
 The examples below show what the client sends (`>`) and what the radio sends
 back (`<`).
@@ -300,8 +301,8 @@ This lists the logbook, newest entry first, up to 100 entries
 
     > log VU2
     < LOG_LIST 2 VU2
-    < LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59
-    < LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81
+    < LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59|Ravi
+    < LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81|
 
 `LOG_LIST <count> <what was searched for>` comes first. With a plain `log`,
 what was searched for is empty, so the line is `LOG_LIST <count> ` with a
@@ -318,12 +319,13 @@ are separated by `|` (`logbook_line()` in `logbook.c`):
 | 6 | The other station's callsign | `VU2XZ` |
 | 7 | Report sent, then a space and the exchange sent, if there was one | `-14 MK97` |
 | 8 | Report received, then the exchange received, if there was one | `-09 MK81` |
+| 9 | The operator's name, or empty; older radios do not send it | `Ravi` |
 
 The search is the SQL `like ? || '%'` on the callsign (`logbook_find()` in
 `logbook.c`). It matches callsigns that begin with the given text.
 
 After a `log` request, the client is sent the whole list of its search again
-whenever an entry is added or deleted, by anyone. There is no request to stop
+whenever an entry is added, edited or deleted, by anyone. There is no request to stop
 this. It lasts until the client sends another `log` (a new search) or
 disconnects. If the radio has no logbook, the client is sent
 `WARN log: the radio has no logbook`.
@@ -340,8 +342,56 @@ list sent back is still the list of that search:
 If the deletion fails, the client is sent
 `WARN log: the entry could not be deleted`.
 
+### `logget`, `logset`, `logsave`, `logwants`, `logfill` and `logdone`
+
+`log_requests.c` answers these.
+
+An entry is read by its number, a line to a field, the empty ones too:
+
+    logget 972
+    LOG_FIELD 972 DATE 2026-04-08
+    LOG_FIELD 972 TIME 0445
+    ...
+    LOG_FIELD 972 COMMENT
+    LOG_FIELD_END 972
+
+The fields are `DATE`, `TIME`, `FREQ` (in kHz), `MODE`, `CALL`, `SENT`, `NR`,
+`RECV`, `EXCH`, `GRID`, `STATE`, `QTH`, `NAME` and `COMMENT`. The last five are
+the station's details, 63 characters at most; the others hold 15. A comment that
+another program made longer is read cut to 63. A client waits for one entry
+before it asks for the next: if it does not, it may be sent only the last.
+
+An entry is edited a field to a line, and the fields are written together, or
+none of them:
+
+    logset 972 NAME Hiram
+    logset 972 QTH Newington
+    logsave 972
+    LOG_SAVED 972
+
+This is refused unless the control `LOG_EDIT` is `ON`. It is `OFF` whenever the
+radio starts. If any `logset` was refused, `logsave` is too, and all the fields
+are to be sent again. A refusal is an `ERROR` line: `ERROR logset the time is to
+be as 0445`. `logdel` does not need `LOG_EDIT`.
+
+A client that can look stations up fills in what FT8 logged:
+
+    logwants
+    LOG_WANT 973 W1AW FN31
+    logfill 973 NAME Hiram
+    logdone 973
+
+`logwants` is answered with each FT8 entry that has not been looked up, the
+oldest first: its number, the callsign, and the grid heard, if there was one.
+From then on the client is told of each as it is logged. `logfill` writes one of
+the five details, and only where there is none; one that is there is left, and
+that is no error. `logdone` says that the entry has been looked up, whatever was
+found, and after it `logfill` is refused. Entries from before the radio had
+these requests are not asked for. None of this needs `LOG_EDIT`.
+
 To write a log entry, set the `LOGGER` group's text controls (`CALL`, `SENT`,
-`RECV`, `EXCH`, `NR`), then send `LOGGER SAVE`. `LOGGER WIPE` clears them.
+`RECV`, `EXCH`, `NR`, and for the details `LOG_GRID`, `LOG_STATE`, `LOG_QTH`,
+`LOG_NAME`, `LOG_COMMENT`), then send `LOGGER SAVE`. `LOGGER WIPE` clears them.
 `logger.c` says what an entry needs. If something is missing, the radio sends
 an `ERROR LOGGER ...` line.
 
@@ -469,6 +519,8 @@ table is the list in the source when this chapter was written, for reference.
 | RADE | `RADE_STATUS` | text | | |
 | LOGGER | `CALL`, `SENT`, `RECV`, `EXCH`, `NR` | text | | |
 | LOGGER | `LOGGER` | action | `SAVE/WIPE` | |
+| LOGGER | `LOG_GRID`, `LOG_STATE`, `LOG_QTH`, `LOG_NAME`, `LOG_COMMENT` | text | | |
+| LOGGER | `LOG_EDIT` | choice | `OFF/ON` | `OFF` |
 | PANEL | `SPAN` | choice | `25K/10K/6K/2.5K` | Span of the front panel's spectrum |
 | PANEL | `STEP` | choice | `10H/100H/500H/1K/10K` | Tuning step |
 | PANEL | `VFO` | choice | `A/B` | |

@@ -147,15 +147,19 @@
 //
 //     log VU2
 //     LOG_LIST 2 VU2
-//     LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59
-//     LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81
+//     LOG 972|2026-04-08|04:45|7130|LSB|VU2XZ|59|59|Ravi
+//     LOG 961|2026-04-02|14:10|14074|FT8|VU2ESE|-14 MK97|-09 MK81|
 //
+// and after it the operator's name, which the front panel is not sent.
 // The entries go as the client's socket takes them. From then on the client
 // is sent the list of its search afresh whenever an entry is added to the
-// logbook or taken out of it, by anyone: by FT8, by the logger, by the
+// logbook, changed in it or taken out of it, by anyone: by FT8, by the logger, by the
 // front panel or by another client.
 //
-// An entry is never changed, but a bad one can be deleted, by its number,
+// logget, logset, logsave, logwants, logfill and logdone read an entry, edit
+// it and fill in what is not known of it; log_requests.c describes them.
+//
+// A bad entry can be deleted, by its number,
 // which is the first field of its line. What is being searched for goes
 // with the request, as the author's rule for the panel has it, so that the
 // list that comes back is still of that search:
@@ -182,7 +186,8 @@
 //
 // An entry is written with the radio's controls of the group LOGGER, which
 // logger.c describes: CALL, SENT, RECV, EXCH and NR are set as any text is,
-// and "LOGGER SAVE" logs the entry, "LOGGER WIPE" clears them.
+// and "LOGGER SAVE" logs the entry, "LOGGER WIPE" clears them. The station's
+// details are LOG_GRID, LOG_STATE, LOG_QTH, LOG_NAME and LOG_COMMENT.
 //
 // A client that sends time is answered with the radio's time, in UTC, as
 // seconds since 1970, or 0 while the radio does not know the time:
@@ -270,6 +275,7 @@
 
 #include "control.h"
 #include "logbook.h"
+#include "log_requests.h"
 #include "messages.h"
 #include "radio_clock.h"
 #include "server.h"
@@ -290,7 +296,6 @@
 #define BINS_WORD "jtty"
 #define LOG_DELETE_WORD "logdel "
 #define ADIF_WORD "adif"
-#define ADIF_LINE_MAX 512
 #define ADIF_AT_ONCE 6
 #define NOT_EXPORTING (-1)
 #define LOG_ENTRIES_MAX 100
@@ -654,8 +659,8 @@ static void delete_from_logbook(struct client *c, const char *asked) {
 // does, until the client has taken all it was sent, so that a long logbook
 // takes its turn with the spectrum and does not stop it
 static void send_adif(void) {
-	char record[ADIF_LINE_MAX];
-	char line[ADIF_LINE_MAX + LABEL_ROOM];
+	char record[LOGBOOK_ADIF_MAX];
+	char line[LOGBOOK_ADIF_MAX + LABEL_ROOM];
 	struct client *c;
 	int id, sent;
 
@@ -664,7 +669,8 @@ static void send_adif(void) {
 				|| unsent_bytes(c) > 0)
 			continue;
 		for (sent = 0; sent < ADIF_AT_ONCE && c->fd != NOBODY
-				&& c->adif_after != NOT_EXPORTING; sent++) {
+				&& c->adif_after != NOT_EXPORTING
+				&& c->out_count + (int)sizeof(line) <= OUT_MAX; sent++) {
 			id = logbook_adif_after(c->adif_after, record, sizeof(record));
 			if (id <= 0) {
 				if (id < 0)
@@ -684,7 +690,7 @@ static void send_adif(void) {
 
 // the ADIF file is begun: how many entries, and its header
 static void export_logbook(struct client *c) {
-	char line[ADIF_LINE_MAX + LABEL_ROOM];
+	char line[LOGBOOK_ADIF_MAX + LABEL_ROOM];
 	int count = logbook_count();
 
 	if (count < 0) {
@@ -698,19 +704,32 @@ static void export_logbook(struct client *c) {
 	c->adif_sent = 0;
 }
 
+// to each client: the entries it asked to read, and those to be looked up
+static void send_what_was_asked(void) {
+	char text[LOG_REQUEST_TEXT_MAX];
+	struct client *c;
+
+	for (c = clients; c < clients + SERVER_CLIENTS_MAX; c++) {
+		while (c->fd != NOBODY && c->out_count + (int)sizeof(text) <= OUT_MAX
+				&& log_requests_next((int)(c - clients), text, sizeof(text)))
+			client_queue_line(c, text);
+	}
+}
+
 // to each client that shows the logbook: the list it asked for, as much of
 // it as there is room to queue, and the list again when the logbook has
 // changed since
 void server_send_log(void) {
 	static struct logbook_row rows[LOG_ENTRIES_MAX];
 	char text[LOG_LINE_MAX];
-	char line[LOG_LINE_MAX + LABEL_ROOM];
+	char line[LOG_LINE_MAX + LOGBOOK_DETAIL_MAX + LABEL_ROOM];
 	struct client *c;
 	int count;
 
 	if (listener == NOBODY)
 		return;
 	send_adif();
+	send_what_was_asked();
 	for (c = clients; c < clients + SERVER_CLIENTS_MAX; c++) {
 		if (c->fd == NOBODY || !c->shows_logbook)
 			continue;
@@ -731,7 +750,7 @@ void server_send_log(void) {
 		while (c->fd != NOBODY && c->log_next < count
 				&& c->out_count + (int)sizeof(line) <= OUT_MAX) {
 			logbook_line(&rows[c->log_next], text, sizeof(text));
-			snprintf(line, sizeof(line), "LOG %s\n", text);
+			snprintf(line, sizeof(line), "LOG %s|%s\n", text, rows[c->log_next].name);
 			client_queue_line(c, line);
 			c->log_next++;
 		}
@@ -796,6 +815,7 @@ static void accept_client(void) {
 	clients[i].shows_logbook = 0;
 	clients[i].log_next = NOT_LISTING;
 	clients[i].adif_after = NOT_EXPORTING;
+	log_requests_begin(i);
 	memset(clients[i].changed, 0, sizeof(clients[i].changed));
 	send_all_settings(&clients[i]);
 }
@@ -858,6 +878,11 @@ static void handle_line(struct client *c, char *line) {
 	}
 	if (!strcmp(line, LOG_WORD) || !strncmp(line, LOG_WORD " ", strlen(LOG_WORD " "))) {
 		list_logbook(c, line + strlen(LOG_WORD));
+		return;
+	}
+	if (log_requests_took((int)(c - clients), line, answer, sizeof(answer))) {
+		if (answer[0] != 0)
+			client_queue_line(c, answer);
 		return;
 	}
 	value = strchr(line, ' ');

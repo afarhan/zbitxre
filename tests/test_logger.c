@@ -81,7 +81,9 @@ static void make_a_logbook(void) {
 				"mode TEXT, freq TEXT, qso_date TEXT, qso_time TEXT, callsign_sent TEXT, "
 				"rst_sent TEXT, exch_sent TEXT DEFAULT \"\", callsign_recv TEXT, "
 				"rst_recv TEXT, exch_recv TEXT DEFAULT \"\", tx_id TEXT DEFAULT \"\", "
-				"comments TEXT DEFAULT \"\", deleted default 0);",
+				"comments TEXT DEFAULT \"\", "
+		"grid TEXT DEFAULT '', state TEXT DEFAULT '', qth TEXT DEFAULT '', "
+		"name TEXT DEFAULT '', looked_up TEXT DEFAULT '-', deleted default 0);",
 				NULL, NULL, NULL) != SQLITE_OK) {
 		printf("the test's own logbook could not be made\n");
 		exit(EXIT_FAILURE);
@@ -102,7 +104,8 @@ int main(void) {
 	}
 	radio_clock_set_reading(give);
 	if (control_register(&mode) < 0 || control_register(&freq) < 0
-			|| control_register(&my_callsign) < 0 || logger_open() < 0) {
+			|| control_register(&my_callsign) < 0 || logger_open() < 0
+			|| logger_open_details() < 0) {
 		printf("the controls could not be registered\n");
 		return EXIT_FAILURE;
 	}
@@ -148,6 +151,34 @@ int main(void) {
 	expect(set("LOGGER", "WIPE", why) == 0 && control_get("CALL")[0] == 0
 		&& control_get("RECV")[0] == 0, "WIPE clears the fields");
 	expect(logbook_find("", rows, ROWS) == 1, "and writes nothing");
+
+	expect(!strcmp(control_get("LOG_EDIT"), "OFF"), "editing is off to begin with");
+	set("LOG_EDIT", "ON", why);
+	set("CALL", "W1AW", why);
+	set("SENT", "59", why);
+	set("RECV", "57", why);
+	set("LOG_GRID", "Newington", why);
+	set("LOG_STATE", "CT", why);
+	set("LOG_QTH", "Newington", why);
+	set("LOG_NAME", "Hiram P", why);
+	set("LOG_COMMENT", "Good signal, 73", why);
+	expect(set("LOGGER", "SAVE", why) < 0 && strstr(why, "LOG_GRID: the locator") != NULL
+		&& !strcmp(control_get("LOG_NAME"), "Hiram P")
+		&& logbook_find("", rows, ROWS) == 1,
+		"with a locator that is none the entry is refused, and what was typed kept");
+	set("LOG_GRID", "FN31pr", why);
+	expect(set("LOGGER", "SAVE", why) == 0 && logbook_find("W1AW", rows, ROWS) == 1
+		&& !strcmp(rows[0].grid, "FN31pr") && !strcmp(rows[0].state, "CT")
+		&& !strcmp(rows[0].qth, "Newington") && !strcmp(rows[0].name, "Hiram P")
+		&& !strcmp(rows[0].comments, "Good signal, 73"),
+		"an entry is saved with the details of the station, as they were typed");
+	expect(control_get("LOG_GRID")[0] == 0 && control_get("LOG_STATE")[0] == 0
+		&& control_get("LOG_QTH")[0] == 0 && control_get("LOG_NAME")[0] == 0
+		&& control_get("LOG_COMMENT")[0] == 0, "and the details are wiped for the next");
+	set("LOG_NAME", "Ana", why);
+	set("LOGGER", "WIPE", why);
+	expect(control_get("LOG_NAME")[0] == 0 && !strcmp(control_get("LOG_EDIT"), "ON"),
+		"WIPE clears them too, and leaves LOG_EDIT");
 
 	logbook_close();
 	if (checks_failed) {
