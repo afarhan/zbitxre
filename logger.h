@@ -6,3 +6,4 @@
 #pragma once
 
 int logger_open(void);
+int logger_open_details(void);

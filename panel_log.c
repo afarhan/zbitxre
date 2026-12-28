@@ -15,7 +15,7 @@
 // control's number would be. "log=VU2" on the terminal asks the same, and
 // "log=" for all; the list is printed there too.
 //
-// An entry is never changed, but a bad one can be deleted: the panel asks,
+// The panel changes no entry, but a bad one can be deleted: the panel asks,
 // after the operator has said yes, with the entry's number and the same
 // search, and is sent the list of that search afresh.
 //
@@ -143,4 +143,6 @@ void panel_log_took_bytes(int control, const uint8_t *bytes, int count) {
 void panel_log_open(const char *path) {
 	if (logbook_open(path) < 0)
 		printf("log: there is no logbook at %s\n", path);
+	else if (!logbook_has_details())
+		printf("log: the logbook could not be given the stations' details\n");
 }

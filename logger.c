@@ -24,6 +24,22 @@
 //           serial number it most often is.
 //   LOGGER  an action: SAVE or WIPE.
 //
+// and what KK4DAS asked for on 27 December 2026, the details of the station,
+// none of which an entry needs:
+//
+//   LOG_GRID     the other station's locator.
+//   LOG_STATE    its state, or province.
+//   LOG_QTH      its town.
+//   LOG_NAME     the operator's name.
+//   LOG_COMMENT  anything else.
+//   LOG_EDIT     ON while entries in the logbook can be edited, which
+//                log_requests.c says more of. It is OFF when the radio starts.
+//
+// These are registered by logger_open_details(), after every other control of
+// the radio: the front panel's link has numbers for so many controls and no
+// more, in the order they are registered, and these, which the panel does not
+// show, must not take a number from one it does.
+//
 // SAVE writes the entry to the logbook. The author's rule is that an entry
 // needs at least CALL, SENT and RECV, and without them it is refused and
 // what is missing is said. The entry is in the mode and on the frequency
@@ -34,13 +50,14 @@
 // wiped for the next, and the panel is sent the newest entries afresh, the
 // new one at the top.
 //
-// WIPE clears the five fields, and nothing is written.
+// WIPE clears the fields and the details, and nothing is written.
 //
 // The callsigns are logged in capitals, however they were typed.
 //
 // For the thread that owns the controls.
 
 #include <ctype.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,6 +83,28 @@ static struct control fields[] = {
 };
 #define FIELDS ((int)(sizeof(fields) / sizeof(fields[0])))
 
+// a detail, and its column in the logbook
+struct detail {
+	struct control control;
+	const char *column;
+	size_t at;
+};
+
+#define DETAIL(name_given, field) \
+	{ { .group = "LOGGER", .name = name_given, .kind = CONTROL_TEXT }, #field, \
+		offsetof(struct logbook_row, field) }
+
+static struct detail details[] = {
+	DETAIL("LOG_GRID", grid), DETAIL("LOG_STATE", state), DETAIL("LOG_QTH", qth),
+	DETAIL("LOG_NAME", name), DETAIL("LOG_COMMENT", comments),
+};
+#define DETAILS ((int)(sizeof(details) / sizeof(details[0])))
+
+static struct control edit = {
+	.group = "LOGGER", .name = "LOG_EDIT", .kind = CONTROL_CHOICE,
+	.choices = "OFF/ON", .value = "OFF",
+};
+
 // what an entry cannot be saved without
 static const char *const needed[] = { "CALL", "SENT", "RECV" };
 #define NEEDED ((int)(sizeof(needed) / sizeof(needed[0])))
@@ -83,6 +122,29 @@ static void wipe(void) {
 
 	for (i = 0; i < FIELDS; i++)
 		control_update(fields[i].name, "");
+	for (i = 0; i < DETAILS; i++)
+		control_update(details[i].control.name, "");
+}
+
+static int take_the_details(struct logbook_row *row, char *why, int room) {
+	const char *value;
+	const char *fault;
+	int i;
+
+	for (i = 0; i < DETAILS; i++) {
+		value = details[i].control.value;
+		if (value[0] == 0)
+			continue;
+		fault = logbook_fault(details[i].column, value);
+		if (!logbook_has_details())
+			fault = "this logbook has no place for the details";
+		if (fault != NULL) {
+			snprintf(why, room, "%s: %s", details[i].control.name, fault);
+			return -1;
+		}
+		snprintf((char *)row + details[i].at, LOGBOOK_DETAIL_MAX, "%s", value);
+	}
+	return 0;
 }
 
 static void say(const char *text) {
@@ -120,6 +182,8 @@ static int save(char *why, int room) {
 	upper(row.callsign_recv, sizeof(row.callsign_recv), control_get("CALL"));
 	snprintf(row.rst_recv, sizeof(row.rst_recv), "%s", control_get("RECV"));
 	snprintf(row.exch_recv, sizeof(row.exch_recv), "%s", control_get("EXCH"));
+	if (take_the_details(&row, why, room) < 0)
+		return -1;
 	upper(call, sizeof(call), control_get("MYCALLSIGN"));
 	if (logbook_add(&row, call) < 0) {
 		snprintf(why, room, "the logbook could not be written");
@@ -154,4 +218,14 @@ int logger_open(void) {
 			return -1;
 	}
 	return control_register(&logger);
+}
+
+int logger_open_details(void) {
+	int i;
+
+	for (i = 0; i < DETAILS; i++) {
+		if (control_register(&details[i].control) < 0)
+			return -1;
+	}
+	return control_register(&edit);
 }

@@ -12,23 +12,30 @@
 // what comes back, LOG_LIST and then a LOG to an entry. A line to an entry,
 // in the order the panel shows them: the date and the time in UTC, the
 // frequency in kHz, the mode, the other station's callsign, what was sent
-// and what was received, under a line of headings, the newest at the top.
+// what was received and the operator's name, under a line of headings, the
+// newest at the top.
 // The radio sends the list again whenever the logbook changes, so an entry
 // FT8 logs by itself appears while the window is open.
 //
-// One entry is marked. A tap on an entry marks it; a finger that moves
-// scrolls the list and marks nothing. The knob that works the selected
-// control moves the mark, as the panel's knob does, and the list follows.
+// One entry is marked. The knob that works the selected control moves the mark,
+// as the panel's knob does, and the list follows. A tap on an entry marks it and
+// opens it; a finger that moves scrolls the list and opens nothing. A press of
+// the knob opens the marked entry.
 //
-// The author's rule for a logbook: an entry is never changed, but a bad one
-// can be deleted. A tap on the marked entry, or a press of the knob, asks
-// "Do you want to delete the entry?", with the entry under the question,
-// and YES and NO. NO is marked to begin with; the knob moves between the
-// two and a press chooses, or either is tapped. On YES the radio is asked
-// to delete the entry, by its number in the logbook. What is being searched
-// for goes with the request and is kept, so the list that comes back is
-// still of that search: the operator may be deleting every entry of one
-// callsign. The mark stays where it was.
+// An opened entry is a page of its own, log_entry_page.c, in place of all but the
+// title: the whole entry, which can be edited there while EDIT, a tick box on the
+// title's bar, is ticked. KK4DAS asked for both on 27 December 2026; the author's
+// rule had been that an entry is never changed. EDIT is the radio's LOG_EDIT, and
+// is not ticked when the radio starts.
+//
+// A bad entry can be deleted: the page's DELETE asks "Do you want to delete the
+// entry?", with the entry under the question, and YES and NO. NO is marked to
+// begin with; the knob moves between the two and a press chooses, or either is
+// tapped. On YES the radio is asked to delete the entry, by its number in the
+// logbook. What is being searched for goes with the request and is kept, so the
+// list that comes back is still of that search: the operator may be deleting
+// every entry of one callsign. The mark stays where it was. On NO the page is
+// there again.
 //
 // Above the list is the entry being written, as zbitxv2's logger had it:
 // CALL, SENT, RECV, EXCH and NR, the radio's controls of those names, which
@@ -44,6 +51,16 @@
 // is one line high, and shows its name, dim, in place of a value while it
 // is empty.
 //
+// Under them is a second row, as KK4DAS asked, the station's details: GRID,
+// STATE, NAME, QTH and COMMENT, the radio's LOG_GRID and the rest. An entry needs
+// none of them. The name, the town and the comment are typed on the full
+// keyboard, which has small letters, and are kept as typed. LOOKUP, at the row's
+// end, asks QRZ.com about the callsign in CALL, qrz.c, and puts what it says in
+// those of them that are empty, as qrz_answer.c has it. It is dropped if CALL is
+// another by the time it comes, or the entry was saved or wiped.
+//
+// QRZ, on the title's bar, opens the page the login there is typed on, qrz_page.c.
+//
 // A tap on a field brings the window's own keyboard up where the list was,
 // under the fields, so that it never covers what is typed, and the field is
 // typed into there on its row, its edge marked. The radio has no other
@@ -51,14 +68,14 @@
 // up whenever a text is typed: the digits with the rub-out after the 0, the
 // letters in three rows with the space between V and B, and the four marks
 // a callsign, a report or an exchange has. What is typed goes to the radio,
-// in capitals, when the keyboard's CLOSE is touched, or another field, any
+// in capitals but for those three, when the keyboard's CLOSE is touched, or another field, any
 // of the buttons, or a macro; there is nothing to cancel. A keyboard
 // plugged into the radio works too: Enter or Escape takes what is typed.
 //
 // "?" searches the logbook for the callsign in CALL, or the beginning of
 // one; an empty CALL lists every station. The author's rule is that the
 // request to the radio always carries what is searched for; it is empty
-// when the logbook is first opened. WIPE clears the five fields and lists
+// when the logbook is first opened. WIPE clears the fields of both rows and lists
 // the whole logbook again. SAVE asks the radio to log the entry. The
 // author's rule is that it needs at least CALL, SENT and RECV; the radio
 // checks, and says what is missing, or that the entry is logged, and what
@@ -90,15 +107,18 @@
 #include <gtk/gtk.h>
 
 #include "keyboard.h"
+#include "log_entry_page.h"
 #include "logbook_window.h"
+#include "qrz.h"
+#include "qrz_page.h"
 
 #define ENTRIES_MAX 100
-#define LINE_ROOM 192
-#define TEXT_ROOM 32
-#define SHOWN_ROOM 256
-#define CSS_ROOM 2048
-#define ENTRY_FIELDS 8
-#define FIELDS 5
+#define LINE_ROOM 288
+// as much as the radio keeps of a control's value
+#define TEXT_ROOM 64
+#define SHOWN_ROOM 384
+#define CSS_ROOM 3072
+#define ENTRY_FIELDS 9
 #define CALL_FIELD 0
 #define NOT_EDITING (-1)
 #define NO_MARK (-1)
@@ -110,6 +130,7 @@
 #define VALUE_SIZE 13
 #define ENTRY_SIZE 10
 #define KEY_SIZE 14
+#define WORD_KEY_SIZE 8
 #define BAR_HEIGHT 24
 #define FIELD_HEIGHT 24
 #define ANSWER_HEIGHT 40
@@ -124,7 +145,10 @@
 #define CHOICES_ROOM 256
 #define PAGE_LIST "list"
 #define PAGE_KEYS "keys"
+#define PAGE_FULL_KEYS "full keys"
+#define PAGE_ENTRY "entry"
 #define PAGE_ASK "ask"
+#define PAGE_QRZ "qrz"
 #define LIST_WORD "LOG_LIST"
 #define ADIF_BEGIN_WORD "ADIF_BEGIN"
 #define ADIF_WORD "ADIF"
@@ -133,26 +157,38 @@
 #define ADIF_SHOWN_EVERY 25
 #define ENTRY_WORD "LOG"
 #define LOGGER_CONTROL "LOGGER"
-#define ENTRY_FORMAT "%-10s %-5s %6s %-5s %-11s %-12s %-12s"
+#define EDIT_CONTROL "LOG_EDIT"
+#define DETAIL_BEGINS "LOG_"
+#define NAME_SIZE 8
+#define ENTRY_FORMAT "%-10s %-5s %6s %-5s %-11s %-12s %-12s %s"
 
-// a field of the entry being written: the radio's control, and how much of
-// the row it is given
+// a field of the entry being written: the radio's control, what it is called on
+// the screen, its row, how much of the row it is given, and whether it is typed
+// as it is, small letters too
 struct field {
 	const char *control;
+	const char *name;
+	int row;
 	int share;
+	int is_text;
 	char value[TEXT_ROOM];
 	GtkWidget *box;
 	GtkWidget *shown;
 };
 
-static struct field fields[FIELDS] = {
-	{ .control = "CALL", .share = 4 },
-	{ .control = "SENT", .share = 2 },
-	{ .control = "RECV", .share = 2 },
-	{ .control = "EXCH", .share = 3 },
-	{ .control = "NR", .share = 2 },
+static struct field fields[] = {
+	{ .control = "CALL", .name = "CALL", .row = 0, .share = 4 },
+	{ .control = "SENT", .name = "SENT", .row = 0, .share = 2 },
+	{ .control = "RECV", .name = "RECV", .row = 0, .share = 2 },
+	{ .control = "EXCH", .name = "EXCH", .row = 0, .share = 3 },
+	{ .control = "NR", .name = "NR", .row = 0, .share = 2 },
+	{ .control = "LOG_GRID", .name = "GRID", .row = 1, .share = 3 },
+	{ .control = "LOG_STATE", .name = "STATE", .row = 1, .share = 2 },
+	{ .control = "LOG_NAME", .name = "NAME", .row = 1, .share = 4, .is_text = 1 },
+	{ .control = "LOG_QTH", .name = "QTH", .row = 1, .share = 3, .is_text = 1 },
+	{ .control = "LOG_COMMENT", .name = "COMMENT", .row = 1, .share = 4, .is_text = 1 },
 };
-
+#define FIELDS ((int)(sizeof(fields) / sizeof(fields[0])))
 
 static void (*send)(const char *word, const char *rest);
 static const char *(*value_of_control)(const char *control);
@@ -164,6 +200,13 @@ static GtkWidget *list;
 static GtkWidget *list_scroller;
 static GtkWidget *asked_entry;
 static GtkWidget *macro_row;
+static GtkWidget *entry_rows;
+static GtkWidget *edit_tick;
+static gulong edit_toggled;
+static int macro_count;
+// the entry that is open, by its number, and its line of the list
+static int opened;
+static char opened_line[LINE_ROOM];
 static char macro_choices[CHOICES_ROOM];
 // what a macro's button is sent with, MACRO, JTTY_MACRO or FT8_DO, and STOP,
 // CW_DO or JTTY_DO, or NULL where there is no STOP
@@ -185,6 +228,12 @@ static int is_yes_marked;
 static char searched_for[TEXT_ROOM];
 static int editing = NOT_EDITING;
 static char typed[TEXT_ROOM];
+// counts the lookups, and the entries saved and wiped, so that an answer that
+// comes after is dropped
+static int look_up_number;
+static char looked_up[TEXT_ROOM];
+// QRZ was touched while an entry was open, which is gone back to
+static int is_entry_behind;
 // the ADIF file as it comes, where it is to go, and how many entries the
 // radio said were coming; no file while none is asked for
 static GString *adif_file;
@@ -203,6 +252,17 @@ static void set_class(GtkWidget *widget, const char *name, int on) {
 
 static int is_page_shown(const char *name) {
 	return !strcmp(gtk_stack_get_visible_child_name(GTK_STACK(pages)), name);
+}
+
+// an entry that is open, or asked about, has the window but for the title: the
+// entry being written and the macros are put away
+static void show_page(const char *name) {
+	int is_whole = !strcmp(name, PAGE_ENTRY) || !strcmp(name, PAGE_ASK)
+		|| !strcmp(name, PAGE_QRZ);
+
+	gtk_stack_set_visible_child_name(GTK_STACK(pages), name);
+	gtk_widget_set_visible(entry_rows, !is_whole);
+	gtk_widget_set_visible(macro_row, !is_whole && macro_count > 0);
 }
 
 // a size of the plan, as it is on this window
@@ -239,6 +299,12 @@ static void load_style(void) {
 		" font-size: %dpx; font-weight: bold; text-shadow: none; box-shadow: none;"
 		" min-width: 0; min-height: 0; padding: 0 %dpx; }"
 		".log-button:active { background-color: #604800; }"
+		".log-button:disabled { color: #405060; }"
+		".log-name { font-size: %dpx; color: #7090A0; }"
+		".log-value.log-heard { color: #7090A0; }"
+		".log-tick { font-size: %dpx; font-weight: bold; color: #FFFFFF; }"
+		".log-tick check { min-width: %dpx; min-height: %dpx; background-image: none;"
+		" background-color: #101820; border: 1px solid #90A0B0; color: #FFC000; }"
 		".log-button.log-macro { font-size: %dpx; padding: 0; }"
 		".log-button.log-marked { background-color: #604800; }"
 		".log-headings { font-family: monospace; font-size: %dpx; font-weight: bold;"
@@ -252,11 +318,13 @@ static void load_style(void) {
 		" border: 1px solid #405060; border-radius: 0; color: #FFFFFF;"
 		" font-size: %dpx; font-weight: bold; text-shadow: none; box-shadow: none;"
 		" min-width: 0; min-height: 0; padding: 0; }"
+		".log-key.word-key { font-size: %dpx; }"
 		".log-key:active { background-color: #604800; }",
 		px(TITLE_SIZE), px(TITLE_SIZE), px(1) + 1, px(VALUE_SIZE),
-		px(TITLE_SIZE), px(BUTTON_PADDING), px(MACRO_SIZE), px(ENTRY_SIZE), px(ENTRY_SIZE),
+		px(TITLE_SIZE), px(BUTTON_PADDING), px(NAME_SIZE), px(TITLE_SIZE), px(TITLE_SIZE),
+		px(TITLE_SIZE), px(MACRO_SIZE), px(ENTRY_SIZE), px(ENTRY_SIZE),
 		px(VALUE_SIZE),
-		px(KEY_SIZE));
+		px(KEY_SIZE), px(WORD_KEY_SIZE));
 	gtk_css_provider_load_from_data(css, rules, -1, NULL);
 }
 
@@ -267,6 +335,8 @@ static void size_the_fixed_parts(void) {
 	for (i = 0; i < FIELDS; i++)
 		gtk_widget_set_size_request(fields[i].box, -1, px(FIELD_HEIGHT));
 	gtk_widget_set_size_request(macro_row, -1, px(MACRO_HEIGHT));
+	log_entry_page_set_sizes(px(FIELD_HEIGHT), px(MACRO_HEIGHT));
+	qrz_page_set_sizes(px(FIELD_HEIGHT), px(MACRO_HEIGHT));
 }
 
 // the sizes are made again, once the window has its new width
@@ -318,12 +388,15 @@ static void show_fields(void) {
 		if (i == editing) {
 			snprintf(with_mark, sizeof(with_mark), "%s_", typed);
 			set_class(fields[i].shown, "log-prompt", 0);
+			// the end of what is typed is seen
+			gtk_label_set_ellipsize(GTK_LABEL(fields[i].shown), PANGO_ELLIPSIZE_START);
 			gtk_label_set_text(GTK_LABEL(fields[i].shown), with_mark);
 			continue;
 		}
+		gtk_label_set_ellipsize(GTK_LABEL(fields[i].shown), PANGO_ELLIPSIZE_END);
 		set_class(fields[i].shown, "log-prompt", fields[i].value[0] == 0);
 		if (fields[i].value[0] == 0)
-			gtk_label_set_text(GTK_LABEL(fields[i].shown), fields[i].control);
+			gtk_label_set_text(GTK_LABEL(fields[i].shown), fields[i].name);
 		else
 			gtk_label_set_text(GTK_LABEL(fields[i].shown), fields[i].value);
 	}
@@ -336,18 +409,17 @@ static void show_fields(void) {
 static void entry_text(char *shown, int room, const char *line) {
 	char copy[LINE_ROOM];
 	char *field[ENTRY_FIELDS];
-	char *saved = NULL;
+	char *rest = copy;
 	int i;
 
 	snprintf(copy, sizeof(copy), "%s", line);
-	field[0] = strtok_r(copy, "|", &saved);
-	for (i = 1; i < ENTRY_FIELDS; i++) {
-		field[i] = strtok_r(NULL, "|", &saved);
+	for (i = 0; i < ENTRY_FIELDS; i++) {
+		field[i] = strsep(&rest, "|");
 		if (field[i] == NULL)
 			field[i] = "";
 	}
 	snprintf(shown, room, ENTRY_FORMAT, field[1], field[2], field[3], field[4], field[5],
-		field[6], field[7]);
+		field[6], field[7], field[8]);
 }
 
 // the list is moved, if it must be, to show the marked entry
@@ -390,44 +462,51 @@ static void show_asking(void) {
 	set_class(no_button, "log-marked", !is_yes_marked);
 }
 
-// "Do you want to delete the entry?", for the marked one, NO marked
+// the marked entry is opened. It is kept by its number, since FT8 may log another
+// while it is open, and the marked place is then another's
+static void open_marked(void) {
+	if (mark < 0 || mark >= rows_shown)
+		return;
+	opened = atoi(lines[mark]);
+	snprintf(opened_line, sizeof(opened_line), "%s", lines[mark]);
+	show_said("", 0);
+	log_entry_page_open(opened);
+	show_page(PAGE_ENTRY);
+}
+
+static void close_entry(void) {
+	show_page(PAGE_LIST);
+}
+
+// "Do you want to delete the entry?", for the one that is open, NO marked
 static void ask_to_delete(void) {
 	char shown[SHOWN_ROOM];
 
-	if (mark < 0 || mark >= rows_shown)
-		return;
-	entry_text(shown, sizeof(shown), lines[mark]);
+	entry_text(shown, sizeof(shown), opened_line);
 	gtk_label_set_text(GTK_LABEL(asked_entry), shown);
 	is_yes_marked = 0;
 	show_asking();
-	gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_ASK);
+	show_page(PAGE_ASK);
 }
 
-// the radio is asked to delete the marked entry, by its number, and to
+// the radio is asked to delete the entry that was open, by its number, and to
 // list again what is being searched for
-static void delete_marked(void) {
+static void delete_opened(void) {
 	char asked[SHOWN_ROOM];
 
-	gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
-	if (mark < 0 || mark >= rows_shown)
-		return;
-	snprintf(asked, sizeof(asked), "%d %s", atoi(lines[mark]), searched_for);
+	show_page(PAGE_LIST);
+	snprintf(asked, sizeof(asked), "%d %s", opened, searched_for);
 	send("logdel", asked);
 }
 
-// a tap on an entry marks it; on the marked one, asks whether to delete it
 static void on_entry_tapped(GtkGestureMultiPress *gesture, gint presses, gdouble x,
 		gdouble y, gpointer which) {
-	int tapped = GPOINTER_TO_INT(which);
-
 	(void)gesture;
 	(void)presses;
 	(void)x;
 	(void)y;
-	if (tapped == mark)
-		ask_to_delete();
-	else
-		mark_at(tapped);
+	mark_at(GPOINTER_TO_INT(which));
+	open_marked();
 }
 
 // a widget is made to tell a tap: a press and a release in one place, by
@@ -476,9 +555,6 @@ static void fill_list(void) {
 		was_marked = 0;
 	mark_at(was_marked);
 	show_title();
-	// the entry asked about may be gone, or another in its place
-	if (is_page_shown(PAGE_ASK))
-		gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
 }
 
 // LOG_LIST 2 VU2: a list begins, of so many entries
@@ -505,6 +581,14 @@ static void take_entry_line(const char *value) {
 	line_count++;
 	if (line_count == lines_expected)
 		fill_list();
+}
+
+// EDIT as the radio has it, which is not told that it was ticked
+static void show_edit_tick(int is_on) {
+	g_signal_handler_block(edit_tick, edit_toggled);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(edit_tick), is_on);
+	g_signal_handler_unblock(edit_tick, edit_toggled);
+	log_entry_page_set_editing(is_on);
 }
 
 // the ADIF file's lines, as they come: put together, and saved at the end
@@ -567,6 +651,12 @@ void logbook_window_took(const char *name, const char *value) {
 		take_adif_line(name, value);
 		return;
 	}
+	if (log_entry_page_took(name, value))
+		return;
+	if (!strcmp(name, EDIT_CONTROL)) {
+		show_edit_tick(!strcmp(value, "ON"));
+		return;
+	}
 	if (!strcmp(name, "SAY")) {
 		show_said(value, 0);
 		return;
@@ -579,6 +669,9 @@ void logbook_window_took(const char *name, const char *value) {
 	if (!strcmp(name, "ERROR")) {
 		if (!strncmp(why, LOGGER_CONTROL " ", strlen(LOGGER_CONTROL " ")))
 			why += strlen(LOGGER_CONTROL " ");
+		// the details are GRID and the rest on the screen
+		if (!strncmp(why, DETAIL_BEGINS, strlen(DETAIL_BEGINS)))
+			why += strlen(DETAIL_BEGINS);
 		show_said(why, 1);
 		return;
 	}
@@ -607,8 +700,8 @@ static void ask_for_list(const char *callsign) {
 static void end_editing(void) {
 	editing = NOT_EDITING;
 	show_fields();
-	if (is_page_shown(PAGE_KEYS))
-		gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
+	if (is_page_shown(PAGE_KEYS) || is_page_shown(PAGE_FULL_KEYS))
+		show_page(PAGE_LIST);
 }
 
 // what is typed in the field goes to the radio, which is told it even when
@@ -631,7 +724,10 @@ static void begin_editing(int which) {
 	editing = which;
 	snprintf(typed, sizeof(typed), "%s", fields[which].value);
 	show_fields();
-	gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_KEYS);
+	if (fields[which].is_text)
+		show_page(PAGE_FULL_KEYS);
+	else
+		show_page(PAGE_KEYS);
 }
 
 static void on_field_tapped(GtkGestureMultiPress *gesture, gint presses, gdouble x,
@@ -648,7 +744,9 @@ static void type_a_character(char c) {
 
 	if (editing == NOT_EDITING || length + 1 >= sizeof(typed))
 		return;
-	typed[length] = (char)toupper((unsigned char)c);
+	if (!fields[editing].is_text)
+		c = (char)toupper((unsigned char)c);
+	typed[length] = c;
 	typed[length + 1] = 0;
 	show_fields();
 }
@@ -698,13 +796,107 @@ static void on_find_pressed(GtkButton *button, gpointer unused) {
 	ask_for_list(fields[CALL_FIELD].value);
 }
 
-// the five fields are cleared, here and on the radio, and the whole logbook
+static struct field *field_named(const char *name) {
+	int i;
+
+	for (i = 0; i < FIELDS; i++) {
+		if (!strcmp(fields[i].name, name))
+			return &fields[i];
+	}
+	return NULL;
+}
+
+// the grid typed, or the one FT8 heard, or empty
+static const char *grid_known(void) {
+	const char *grid = field_named("GRID")->value;
+
+	if (grid[0] == 0 && qrz_is_grid(field_named("EXCH")->value))
+		grid = field_named("EXCH")->value;
+	return grid;
+}
+
+// what QRZ said of CALL goes into the details that are empty, and to the radio,
+// but not into one that is being typed
+static void on_looked_up(enum qrz_result result, const struct qrz_answer *answer,
+		const char *why, void *number) {
+	struct qrz_details details;
+	const char *value;
+	int is_all;
+	int filled = 0;
+	int i;
+
+	if (GPOINTER_TO_INT(number) != look_up_number
+			|| strcmp(looked_up, fields[CALL_FIELD].value) != 0)
+		return;
+	if (result != QRZ_FOUND) {
+		show_said(why, 1);
+		return;
+	}
+	is_all = qrz_answer_details(answer, looked_up, grid_known(), &details);
+	for (i = 0; i < FIELDS; i++) {
+		value = qrz_detail_named(&details, fields[i].name);
+		if (value[0] == 0 || fields[i].value[0] != 0 || i == editing)
+			continue;
+		snprintf(fields[i].value, TEXT_ROOM, "%s", value);
+		send(fields[i].control, value);
+		filled++;
+	}
+	show_fields();
+	if (filled == 0)
+		show_said("QRZ has nothing to add", 0);
+	else if (!is_all)
+		show_said("only the name: the station may be away from home", 0);
+	else
+		show_said("filled in from QRZ", 0);
+}
+
+static void on_look_up_pressed(GtkButton *button, gpointer unused) {
+	char home[QRZ_CALL_ROOM];
+
+	(void)button;
+	(void)unused;
+	done_editing();
+	snprintf(looked_up, sizeof(looked_up), "%s", fields[CALL_FIELD].value);
+	if (!qrz_home_call(looked_up, home, sizeof(home))) {
+		show_said("LOOKUP needs a callsign in CALL", 1);
+		return;
+	}
+	look_up_number++;
+	show_said("asking QRZ", 0);
+	qrz_look_up(home, on_looked_up, GINT_TO_POINTER(look_up_number));
+}
+
+static void close_qrz(void) {
+	if (is_entry_behind)
+		show_page(PAGE_ENTRY);
+	else
+		show_page(PAGE_LIST);
+}
+
+static const char *own_callsign(void) {
+	return value_of_control(STATION_CONTROL);
+}
+
+static void on_qrz_pressed(GtkButton *button, gpointer unused) {
+	(void)button;
+	(void)unused;
+	if (is_page_shown(PAGE_QRZ))
+		return;
+	done_editing();
+	is_entry_behind = is_page_shown(PAGE_ENTRY) || is_page_shown(PAGE_ASK);
+	show_said("", 0);
+	qrz_page_open();
+	show_page(PAGE_QRZ);
+}
+
+// the fields are cleared, here and on the radio, and the whole logbook
 // is listed again
 static void on_wipe_pressed(GtkButton *button, gpointer unused) {
 	int i;
 
 	(void)button;
 	(void)unused;
+	look_up_number++;
 	end_editing();
 	for (i = 0; i < FIELDS; i++)
 		fields[i].value[0] = 0;
@@ -720,6 +912,7 @@ static void on_save_pressed(GtkButton *button, gpointer unused) {
 	(void)button;
 	(void)unused;
 	done_editing();
+	look_up_number++;
 	show_said("", 0);
 	send(LOGGER_CONTROL, "SAVE");
 	ask_for_list("");
@@ -728,13 +921,13 @@ static void on_save_pressed(GtkButton *button, gpointer unused) {
 static void on_yes_pressed(GtkButton *button, gpointer unused) {
 	(void)button;
 	(void)unused;
-	delete_marked();
+	delete_opened();
 }
 
 static void on_no_pressed(GtkButton *button, gpointer unused) {
 	(void)button;
 	(void)unused;
-	gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
+	show_page(PAGE_ENTRY);
 }
 
 // where the ADIF file is to go is asked, and then the radio for it
@@ -771,6 +964,17 @@ static void on_adif_pressed(GtkButton *button, gpointer unused) {
 	gtk_widget_destroy(chooser);
 }
 
+static void on_edit_toggled(GtkToggleButton *tick, gpointer unused) {
+	const char *value = "OFF";
+
+	(void)unused;
+	if (gtk_toggle_button_get_active(tick))
+		value = "ON";
+	send(EDIT_CONTROL, value);
+	show_said("", 0);
+	log_entry_page_set_editing(!strcmp(value, "ON"));
+}
+
 static void on_close_pressed(GtkButton *button, gpointer unused) {
 	(void)button;
 	(void)unused;
@@ -794,31 +998,35 @@ void logbook_window_turned(int notches) {
 		mark_at(mark + notches);
 }
 
-// a press of that knob: the marked entry is asked about, the answer marked
-// is given, or what is typed is taken
+// a press of that knob: the marked entry is opened, the answer marked is given,
+// or what is typed is taken
 void logbook_window_pressed(void) {
 	if (!logbook_window_is_open())
 		return;
-	if (is_page_shown(PAGE_KEYS)) {
+	if (is_page_shown(PAGE_KEYS) || is_page_shown(PAGE_FULL_KEYS))
 		done_editing();
-		return;
-	}
-	if (!is_page_shown(PAGE_ASK)) {
-		ask_to_delete();
-		return;
-	}
-	if (is_yes_marked)
-		delete_marked();
+	else if (is_page_shown(PAGE_ENTRY))
+		log_entry_page_pressed();
+	else if (is_page_shown(PAGE_QRZ))
+		qrz_page_pressed();
+	else if (!is_page_shown(PAGE_ASK))
+		open_marked();
+	else if (is_yes_marked)
+		delete_opened();
 	else
-		gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
+		show_page(PAGE_ENTRY);
 }
 
 static gboolean on_key(GtkWidget *widget, GdkEventKey *event, gpointer unused) {
-	guint32 character = gdk_keyval_to_unicode(gdk_keyval_to_upper(event->keyval));
+	guint32 character = gdk_keyval_to_unicode(event->keyval);
 	int is_enter = event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter;
 
 	(void)widget;
 	(void)unused;
+	if (is_page_shown(PAGE_ENTRY))
+		return log_entry_page_key(event);
+	if (is_page_shown(PAGE_QRZ))
+		return qrz_page_key(event);
 	if (editing != NOT_EDITING) {
 		if (is_enter || event->keyval == GDK_KEY_Escape)
 			done_editing();
@@ -829,7 +1037,7 @@ static gboolean on_key(GtkWidget *widget, GdkEventKey *event, gpointer unused) {
 		return TRUE;
 	}
 	if (event->keyval == GDK_KEY_Escape && is_page_shown(PAGE_ASK))
-		gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
+		show_page(PAGE_ENTRY);
 	else if (event->keyval == GDK_KEY_Escape)
 		gtk_widget_hide(window);
 	else if (event->keyval == GDK_KEY_Up)
@@ -862,7 +1070,7 @@ static GtkWidget *label_new(const char *text, const char *class) {
 	return label;
 }
 
-// the title, what the radio says, and CLOSE
+// the title, what the radio says, and EDIT, QRZ, ADIF and CLOSE
 static GtkWidget *create_bar(void) {
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, px(4));
 
@@ -876,14 +1084,22 @@ static GtkWidget *create_bar(void) {
 		G_CALLBACK(on_close_pressed), NULL), FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(bar), button_new("ADIF", "log-button",
 		G_CALLBACK(on_adif_pressed), NULL), FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(bar), button_new("QRZ", "log-button",
+		G_CALLBACK(on_qrz_pressed), NULL), FALSE, FALSE, 0);
+	edit_tick = gtk_check_button_new_with_label("EDIT");
+	set_class(edit_tick, "log-tick", 1);
+	gtk_widget_set_can_focus(edit_tick, FALSE);
+	edit_toggled = g_signal_connect(edit_tick, "toggled", G_CALLBACK(on_edit_toggled), NULL);
+	gtk_box_pack_end(GTK_BOX(bar), edit_tick, FALSE, FALSE, px(4));
 	return bar;
 }
 
-// the entry being written: the five fields, "?" after CALL, and WIPE and
-// SAVE at the end
+// the entry being written: the fields, "?" after CALL, and WIPE and SAVE at the
+// end of the first row; the station's details on the second, and LOOKUP
 static GtkWidget *create_fields(void) {
 	GtkWidget *row = gtk_grid_new();
 	int column = 0;
+	int details_column = 0;
 	int i;
 
 	gtk_grid_set_column_homogeneous(GTK_GRID(row), TRUE);
@@ -894,6 +1110,12 @@ static GtkWidget *create_fields(void) {
 			"log-field");
 		gtk_container_add(GTK_CONTAINER(fields[i].box), fields[i].shown);
 		tell_taps(fields[i].box, G_CALLBACK(on_field_tapped), GINT_TO_POINTER(i));
+		if (fields[i].row > 0) {
+			gtk_grid_attach(GTK_GRID(row), fields[i].box, details_column, fields[i].row,
+				fields[i].share, 1);
+			details_column += fields[i].share;
+			continue;
+		}
 		gtk_grid_attach(GTK_GRID(row), fields[i].box, column, 0, fields[i].share, 1);
 		column += fields[i].share;
 		if (i != CALL_FIELD)
@@ -907,6 +1129,8 @@ static GtkWidget *create_fields(void) {
 	column += 2;
 	gtk_grid_attach(GTK_GRID(row), button_new("SAVE", "log-button",
 		G_CALLBACK(on_save_pressed), NULL), column, 0, 2, 1);
+	gtk_grid_attach(GTK_GRID(row), button_new("LOOKUP", "log-button",
+		G_CALLBACK(on_look_up_pressed), NULL), details_column, 1, 2, 1);
 	return row;
 }
 
@@ -917,7 +1141,7 @@ static GtkWidget *create_list_page(void) {
 	char shown[SHOWN_ROOM];
 
 	snprintf(shown, sizeof(shown), ENTRY_FORMAT, "Date", "UTC", "kHz", "Mode", "Callsign",
-		"Sent", "Rcvd");
+		"Sent", "Rcvd", "Name");
 	headings = label_new(shown, "log-headings");
 	gtk_label_set_xalign(GTK_LABEL(headings), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(headings), PANGO_ELLIPSIZE_END);
@@ -976,8 +1200,9 @@ void logbook_window_set_macros(const char *choices, const char *macro, const cha
 	}
 	if (count > 0 && stop_word != NULL)
 		macro_button_add("STOP", G_CALLBACK(on_stop_pressed));
+	macro_count = count;
 	gtk_widget_show_all(macro_row);
-	gtk_widget_set_visible(macro_row, count > 0);
+	show_page(gtk_stack_get_visible_child_name(GTK_STACK(pages)));
 }
 
 // the question, the entry it is asked about, and YES and NO
@@ -1002,6 +1227,9 @@ static GtkWidget *create_ask_page(void) {
 }
 
 static void create_window(GtkWindow *main_window) {
+	struct log_entry_page_calls calls = {
+		.send = send, .say = show_said, .close = close_entry, .ask_to_delete = ask_to_delete,
+	};
 	GtkWidget *all = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	int width = DEFAULT_WIDTH;
 	int height = DEFAULT_HEIGHT;
@@ -1020,9 +1248,14 @@ static void create_window(GtkWindow *main_window) {
 	pages = gtk_stack_new();
 	gtk_stack_add_named(GTK_STACK(pages), create_list_page(), PAGE_LIST);
 	gtk_stack_add_named(GTK_STACK(pages), keyboard_new("log-key", on_key_pressed), PAGE_KEYS);
+	gtk_stack_add_named(GTK_STACK(pages), keyboard_new_full("log-key", on_key_pressed),
+		PAGE_FULL_KEYS);
+	gtk_stack_add_named(GTK_STACK(pages), log_entry_page_new(&calls), PAGE_ENTRY);
 	gtk_stack_add_named(GTK_STACK(pages), create_ask_page(), PAGE_ASK);
+	gtk_stack_add_named(GTK_STACK(pages), qrz_page_new(close_qrz, own_callsign), PAGE_QRZ);
 	gtk_box_pack_start(GTK_BOX(all), create_bar(), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(all), create_fields(), FALSE, FALSE, 0);
+	entry_rows = create_fields();
+	gtk_box_pack_start(GTK_BOX(all), entry_rows, FALSE, FALSE, 0);
 	macro_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_set_homogeneous(GTK_BOX(macro_row), TRUE);
 	gtk_box_pack_start(GTK_BOX(all), macro_row, FALSE, FALSE, 0);
@@ -1058,12 +1291,12 @@ void logbook_window_open(GtkWindow *main_window,
 		create_window(main_window);
 		for (i = 0; i < FIELDS; i++)
 			snprintf(fields[i].value, TEXT_ROOM, "%s", value_of(fields[i].control));
+		show_edit_tick(!strcmp(value_of(EDIT_CONTROL), "ON"));
 	}
 	editing = NOT_EDITING;
 	gtk_widget_show_all(window);
 	logbook_window_set_macros(macros, macro, stop);
-	gtk_widget_set_visible(macro_row, macro_choices[0] != 0);
-	gtk_stack_set_visible_child_name(GTK_STACK(pages), PAGE_LIST);
+	show_page(PAGE_LIST);
 	show_fields();
 	show_said("", 0);
 	gtk_window_present(GTK_WINDOW(window));

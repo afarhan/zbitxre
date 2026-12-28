@@ -94,6 +94,9 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_sbitxv3 $(BUILD)/test_sha256 $(BUILD)/test_rtp_audio \
 	$(BUILD)/test_rtp_microphone $(BUILD)/test_rtp_voip $(BUILD)/test_telephone $(BUILD)/test_cat \
 	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty
+# what asks QRZ.com is the window's, and needs GLib. A radio without GLib's
+# headers has no window to build, and goes without this test
+GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo $(BUILD)/test_qrz)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -118,7 +121,7 @@ PANEL_DRIVE  = /media/$(USER)/RPI-RP2
 
 all: $(HOST_TESTS) $(RADIO_TESTS) $(TOOLS) $(REMOTE) data/cw.mc data/jtty.mc
 
-check: $(HOST_TESTS) data/cw.mc data/jtty.mc
+check: $(HOST_TESTS) $(GLIB_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_si5351_math
 	$(BUILD)/test_am
 	$(BUILD)/test_link
@@ -146,6 +149,7 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rade_codec
 	$(BUILD)/test_rade
 	$(BUILD)/test_jtty
+	for t in $(GLIB_TESTS); do $$t || exit 1; done
 
 radio: $(RADIO_TESTS)
 	$(BUILD)/test_si5351
@@ -180,7 +184,7 @@ $(KISS_FFT): dsp/kiss_fft/kiss_fft.c dsp/kiss_fft/kiss_fft.h \
 
 sdr: tools/sdr.c tools/start_check.c tools/start_check.h radio.c server.c \
 		panel_controls.c panel_wifi.c panel_wifi.h wifi.c wifi.h settings.c settings.h radio.h \
-		panel_log.c panel_log.h logbook.c logbook.h \
+		panel_log.c panel_log.h log_requests.c log_requests.h logbook.c logbook.h \
 		panel_messages.c panel_messages.h ft8_qso.c ft8_qso.h panel_cw.c panel_cw.h \
 		panel_jtty.c panel_jtty.h \
 		logger.c logger.h server.h control.h meter.c meter.h \
@@ -188,7 +192,7 @@ sdr: tools/sdr.c tools/start_check.c tools/start_check.h radio.c server.c \
 	$(CC) $(CFLAGS) -Itools -o $@ tools/sdr.c tools/start_check.c radio.c server.c \
 		panel_controls.c panel_wifi.c wifi.c panel_log.c panel_messages.c ft8_qso.c panel_cw.c \
 		panel_jtty.c \
-		logbook.c logger.c settings.c meter.c \
+		log_requests.c logbook.c logger.c settings.c meter.c \
 		$(DSP) $(HW) $(RADIO_LIBS) -lsqlite3
 
 $(BUILD)/test_si5351_math: tests/test_si5351_math.c hw/si5351.c \
@@ -214,26 +218,26 @@ $(BUILD)/play_cw_record: tests/play_cw_record.c $(DSP) $(STAND_INS) $(DSP_HEADER
 		$(HW_HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/play_cw_record.c $(DSP) $(STAND_INS) -lpthread -lm
 
-$(BUILD)/test_server: tests/test_server.c radio.c server.c settings.c logbook.c radio.h \
-		server.h settings.h control.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
+$(BUILD)/test_server: tests/test_server.c radio.c server.c settings.c log_requests.c logbook.c radio.h \
+		server.h settings.h control.h log_requests.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
 		$(HW_HEADERS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ tests/test_server.c radio.c server.c settings.c logbook.c $(DSP) \
+	$(CC) $(CFLAGS) -o $@ tests/test_server.c radio.c server.c settings.c log_requests.c logbook.c $(DSP) \
 		$(STAND_INS) -lpthread -lm -lsqlite3
 
 # RADE1 and RADE2 through the whole radio, sent and received; it takes half a minute,
 # giving the radio its blocks at a sound card's pace
-$(BUILD)/test_rade: tests/test_rade.c radio.c server.c settings.c logbook.c radio.h \
-		server.h settings.h control.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
+$(BUILD)/test_rade: tests/test_rade.c radio.c server.c settings.c log_requests.c logbook.c radio.h \
+		server.h settings.h control.h log_requests.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
 		$(HW_HEADERS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ tests/test_rade.c radio.c server.c settings.c logbook.c $(DSP) \
+	$(CC) $(CFLAGS) -o $@ tests/test_rade.c radio.c server.c settings.c log_requests.c logbook.c $(DSP) \
 		$(STAND_INS) -lpthread -lm -lsqlite3
 
 # JTTY sent and read back through the whole radio, at a sound card's pace,
 # and WSJT-X's sample recording read by the library
-$(BUILD)/test_jtty: tests/test_jtty.c radio.c server.c settings.c logbook.c radio.h \
-		server.h settings.h control.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
+$(BUILD)/test_jtty: tests/test_jtty.c radio.c server.c settings.c log_requests.c logbook.c radio.h \
+		server.h settings.h control.h log_requests.h logbook.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
 		$(HW_HEADERS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ tests/test_jtty.c radio.c server.c settings.c logbook.c $(DSP) \
+	$(CC) $(CFLAGS) -o $@ tests/test_jtty.c radio.c server.c settings.c log_requests.c logbook.c $(DSP) \
 		$(STAND_INS) -lpthread -lm -lsqlite3
 
 $(BUILD)/test_cw_keyer: tests/test_cw_keyer.c modems/cw_keyer.c modems/cw_keyer.h | $(BUILD)
@@ -352,12 +356,19 @@ gui: $(GUI)
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
-GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
+#
+# and it looks stations up on QRZ.com, by curl
+QRZ_PARTS = clients/gtk/qrz.c clients/gtk/qrz_answer.c clients/gtk/qrz_settings.c \
+	clients/gtk/qrz_ft8.c
+QRZ_HEADERS = $(QRZ_PARTS:.c=.h)
+GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/log_entry_page.c \
+	clients/gtk/keyboard.c $(QRZ_PARTS) clients/gtk/qrz_page.c \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
+		clients/gtk/logbook_window.h clients/gtk/log_entry_page.h clients/gtk/keyboard.h \
+		$(QRZ_HEADERS) clients/gtk/qrz_page.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm
@@ -389,6 +400,11 @@ $(BUILD)/test_rtp_microphone: tests/test_rtp_microphone.c rtp_microphone.c rtp_m
 $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_microphone.c \
 		rtp_microphone.h rtp_audio.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
+
+# the time to the next try is a second here, and not the minute it is in use
+$(BUILD)/test_qrz: tests/test_qrz.c $(QRZ_PARTS) $(QRZ_HEADERS) | $(BUILD)
+	$(CC) $(CFLAGS) -DRETRY_FIRST_S=1 -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
+		tests/test_qrz.c $(QRZ_PARTS) $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
