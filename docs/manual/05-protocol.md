@@ -468,6 +468,7 @@ table is the list in the source when this chapter was written, for reference.
 | RADE | `SQUELCH` | choice | `OFF/ON` | |
 | RADE | `RADE_STATUS` | text | | |
 | RADE | `RADE_HEARD` | text | | Who is heard in RADE2; not to be set |
+| RADE | `RADE_HEARD_NOW` | text | | The same, only while the signal it was read in is held; not to be set |
 | LOGGER | `CALL`, `SENT`, `RECV`, `EXCH`, `NR` | text | | |
 | LOGGER | `LOGGER` | action | `SAVE/WIPE` | |
 | PANEL | `SPAN` | choice | `25K/10K/6K/2.5K` | Span of the front panel's spectrum |

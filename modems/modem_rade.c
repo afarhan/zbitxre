@@ -172,6 +172,10 @@
 // sender said that the over had ended, this radio has transmitted since, or
 // nothing was heard for SAME_STATION_S.
 //
+// RADE_HEARD_NOW is the callsign read in the signal that is held now, and is "--"
+// as soon as that is lost. It is for what is reported to others, FreeDV Reporter,
+// where a callsign kept through a fade might be put to another station's signal.
+//
 // With MYCALLSIGN empty none is sent. RADE1 sends none, and RADE_HEARD stays "--"
 // in it; dsp/rade_codec.c says why.
 //
@@ -340,6 +344,7 @@ static atomic_int is_tail_made;
 static pthread_mutex_t callsigns_lock = PTHREAD_MUTEX_INITIALIZER;
 static char callsign_sent[RADE_TEXT_ROOM];
 static char callsign_heard[RADE_TEXT_ROOM] = NOBODY;
+static char callsign_now[RADE_TEXT_ROOM] = NOBODY;
 
 // the audio thread's
 static int32_t baseband_output[BLOCK];
@@ -368,6 +373,7 @@ static long samples_since_lost;
 // the thread that owns the controls'
 static char status_shown[STATUS_ROOM];
 static char heard_shown[RADE_TEXT_ROOM] = NOBODY;
+static char now_shown[RADE_TEXT_ROOM] = NOBODY;
 
 /* the rings */
 
@@ -502,6 +508,12 @@ static void note_heard(const char *callsign) {
 	pthread_mutex_unlock(&callsigns_lock);
 }
 
+static void note_heard_now(const char *callsign) {
+	pthread_mutex_lock(&callsigns_lock);
+	snprintf(callsign_now, sizeof(callsign_now), "%s", callsign);
+	pthread_mutex_unlock(&callsigns_lock);
+}
+
 /* the thread */
 
 // whose signal it is stays known through a fade, and not when another over
@@ -539,6 +551,7 @@ static void receive_heard(struct rade_codec *c) {
 		rade_codec_rx_begin(c);
 		atomic_store(&is_synced, 0);
 		is_next_another = 1;
+		note_heard_now(NOBODY);
 	}
 	if (atomic_exchange(&forget_heard_wanted, 0))
 		note_heard(NOBODY);
@@ -557,8 +570,12 @@ static void receive_heard(struct rade_codec *c) {
 		atomic_store(&offset_hz, (int)lroundf(rade_codec_rx_offset_hz(c)));
 		atomic_store(&is_synced, rade_codec_rx_is_synced(c));
 		follow_station(wanted, was_synced, rade_codec_rx_is_synced(c), is_end);
-		if (rade_codec_rx_callsign(c, callsign))
+		if (rade_codec_rx_callsign(c, callsign)) {
 			note_heard(callsign);
+			note_heard_now(callsign);
+		}
+		if (is_end || !rade_codec_rx_is_synced(c))
+			note_heard_now(NOBODY);
 		// the next signal is another voice, or the same after a silence:
 		// the vocoder begins again
 		if (is_end || (was_synced && !rade_codec_rx_is_synced(c)))
@@ -760,14 +777,18 @@ static struct control rade_status = {
 };
 
 static int apply_heard(struct control *c, const char *value, char *why, int room) {
-	(void)c;
 	(void)value;
-	snprintf(why, room, "RADE_HEARD is who is heard, and cannot be set");
+	snprintf(why, room, "%s is who is heard, and cannot be set", c->name);
 	return -1;
 }
 
 static struct control rade_heard = {
 	.group = "RADE", .name = "RADE_HEARD", .kind = CONTROL_TEXT,
+	.value = NOBODY, .apply = apply_heard,
+};
+
+static struct control rade_heard_now = {
+	.group = "RADE", .name = "RADE_HEARD_NOW", .kind = CONTROL_TEXT,
 	.value = NOBODY, .apply = apply_heard,
 };
 
@@ -804,11 +825,17 @@ static void say_what_happened(void) {
 // MYCALLSIGN to the modem's thread, and who it has heard from it
 static void pass_callsigns(void) {
 	char heard_now[RADE_TEXT_ROOM];
+	char now[RADE_TEXT_ROOM];
 
 	pthread_mutex_lock(&callsigns_lock);
 	snprintf(callsign_sent, sizeof(callsign_sent), "%s", control_get("MYCALLSIGN"));
 	snprintf(heard_now, sizeof(heard_now), "%s", callsign_heard);
+	snprintf(now, sizeof(now), "%s", callsign_now);
 	pthread_mutex_unlock(&callsigns_lock);
+	if (strcmp(now, now_shown)) {
+		snprintf(now_shown, sizeof(now_shown), "%s", now);
+		control_update("RADE_HEARD_NOW", now);
+	}
 	if (!strcmp(heard_now, heard_shown))
 		return;
 	snprintf(heard_shown, sizeof(heard_shown), "%s", heard_now);
@@ -886,6 +913,7 @@ static void rade_start_shared(void) {
 	is_made = 1;
 	control_register(&rade_status);
 	control_register(&rade_heard);
+	control_register(&rade_heard_now);
 	control_register(&squelch_control);
 	atomic_store(&is_squelched, !strcmp(squelch_control.value, "ON"));
 	rate_filter_make(&speech_up, SPEECH_STEP, SPEECH_CUTOFF_HZ, SPEECH_STEP);

@@ -249,6 +249,8 @@ static void test_fade(const struct modem *modem, const int32_t *transmitted, lon
 	int is_lost = 0;
 	int is_found = 0;
 	int is_kept = 1;
+	int is_now_named = 0;
+	int is_now_dropped = 1;
 	int is_synced;
 	long b;
 	long i;
@@ -265,14 +267,20 @@ static void test_fade(const struct modem *modem, const int32_t *transmitted, lon
 		if (b < fade_from) {
 			is_forgotten |= !strcmp(control_get("RADE_HEARD"), NOBODY);
 			is_named = !strcmp(control_get("RADE_HEARD"), CALLSIGN);
+			is_now_named = !strcmp(control_get("RADE_HEARD_NOW"), CALLSIGN);
 			continue;
 		}
 		is_lost |= !is_synced;
 		is_found |= is_lost && is_synced;
 		is_kept &= !strcmp(control_get("RADE_HEARD"), CALLSIGN);
+		// what is left of the signal is too short to read it in again
+		if (is_found)
+			is_now_dropped &= !strcmp(control_get("RADE_HEARD_NOW"), NOBODY);
 	}
 	expect(is_forgotten && is_named, "a new over is nobody's until its callsign is heard");
 	expect(is_lost && is_found && is_kept, "a signal that fades and comes back keeps its callsign");
+	expect(is_now_named && is_now_dropped,
+		"RADE_HEARD_NOW does not, until the callsign is read again");
 }
 
 // the speech, through the radio in the mode, there and back
