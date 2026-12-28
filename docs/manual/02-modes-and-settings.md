@@ -184,6 +184,8 @@ is sent. RADE1 has no callsigns here.
 
 ### FreeDV Reporter
 
+![RADE2 with FreeDV's stations and calling frequencies; the stations are made up](images/window-freedv.png)
+
 [qso.freedv.org](https://qso.freedv.org) lists the stations that are on the
 air with FreeDV. To be on it, turn **FREEDV_REPORTER** ON in SET, CONNECTIONS,
 on the radio's own screen. It is OFF until you do, and stays as you leave it.
