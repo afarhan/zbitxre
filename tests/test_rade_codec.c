@@ -33,6 +33,17 @@
 // ends an over is reported, that speech comes out at a level like that
 // which went in, that a second over is found as the first was, and that
 // both ways are done in less time than the speech lasts.
+//
+// A STATION OFF TUNE
+//
+// Version 2's receiver measures how far off tune a signal is, and the
+// measure repeats every 62.5 Hz, the distance between carriers. Near half of
+// that, 31 Hz, a signal used to be lost and found again some twenty times a
+// minute, and beyond it was decoded a carrier out, as noise. So twenty
+// seconds of the speech are sent through noise, 12 dB under it in 3 kHz, on
+// tune and at offsets either side of 31 Hz and beyond, and the receiver is
+// asked to find the signal once, not to lose it, to say how far off it is
+// and to read the callsign, which it cannot do a carrier out.
 
 #include <math.h>
 #include <stdint.h>
@@ -56,6 +67,12 @@
 #define SILENCE_AFTER_S 1
 #define SECOND_OVER_FRAMES 300
 #define WAV_HEADER_MOST 4096
+#define OFF_TUNE_FRAMES 2000
+#define OFF_TUNE_SNR_DB 12.0
+#define SNR_BANDWIDTH_HZ 3000.0
+#define OFFSET_WITHIN_HZ 5.0
+// taps either side of the middle of the filter that turns a signal by 90 degrees
+#define TURN_HALF 64
 
 static int checks_failed;
 
@@ -324,6 +341,97 @@ static void test_version(int version, double loss_expected, const int16_t *speec
 	free(signal);
 }
 
+static double noise(void) {
+	double u = (random() + 0.5) / (RAND_MAX + 1.0);
+	double v = (random() + 0.5) / (RAND_MAX + 1.0);
+
+	return sqrt(-2 * log(u)) * cos(2 * M_PI * v);
+}
+
+// the clean signal moved by so many Hz, as an SSB receiver off tune moves it,
+// with noise added, into signal[]
+static void put_off_tune(const float *clean, long count, double offset_hz) {
+	double power = 0;
+	double level;
+	double turned;
+	double angle;
+	long i;
+	int k;
+
+	for (i = 0; i < count; i++)
+		power += (double)clean[i] * clean[i];
+	level = sqrt(power / count / pow(10, OFF_TUNE_SNR_DB / 10)
+		* (RADE_CODEC_MODEM_RATE_HZ / 2) / SNR_BANDWIDTH_HZ);
+	for (i = 0; i < count; i++) {
+		turned = 0;
+		for (k = -TURN_HALF + 1; k < TURN_HALF; k += 2)
+			if (i - k >= 0 && i - k < count)
+				turned += clean[i - k] * 2 / (M_PI * k) * (0.5 + 0.5 * cos(M_PI * k / TURN_HALF));
+		angle = 2 * M_PI * offset_hz * i / RADE_CODEC_MODEM_RATE_HZ;
+		signal[i] = clean[i] * cos(angle) - turned * sin(angle) + level * noise();
+	}
+	signal_count = count;
+	signal_taken = 0;
+}
+
+static void test_off_tune(const int16_t *speech) {
+	static const double offsets_hz[] = { 0, 31, -31, 45, -45, 75, -75 };
+	struct rade_codec *c = rade_codec_open(RADE_CODEC_V2);
+	float features[RADE_CODEC_FRAMES_MOST * RADE_CODEC_FEATURES];
+	float modem[RADE_CODEC_MODEM_MOST];
+	char callsign[RADE_TEXT_ROOM];
+	char said[128];
+	float *clean;
+	long clean_count;
+	long f;
+	size_t i;
+	int found;
+	int is_synced;
+	int was_synced;
+	int is_end;
+	int wanted;
+
+	printf(" version 2, off tune\n");
+	expect(c != NULL, "the codec opens");
+	if (c == NULL)
+		return;
+	signal = calloc(OFF_TUNE_FRAMES * RADE_CODEC_SPEECH_FRAME, sizeof(float));
+	clean = calloc(OFF_TUNE_FRAMES * RADE_CODEC_SPEECH_FRAME, sizeof(float));
+	signal_count = 0;
+	rade_codec_tx_set_callsign(c, CALLSIGN);
+	rade_codec_tx_begin(c);
+	for (f = 0; f < OFF_TUNE_FRAMES; f++) {
+		rade_codec_tx_analyse(c, speech + f * RADE_CODEC_SPEECH_FRAME, features);
+		signal_add(modem, rade_codec_tx_modulate(c, features, modem));
+	}
+	clean_count = signal_count;
+	memcpy(clean, signal, clean_count * sizeof(float));
+	for (i = 0; i < sizeof(offsets_hz) / sizeof(offsets_hz[0]); i++) {
+		put_off_tune(clean, clean_count, offsets_hz[i]);
+		rade_codec_rx_begin(c);
+		found = 0;
+		was_synced = 0;
+		callsign[0] = 0;
+		for (wanted = rade_codec_rx_wanted(c); signal_taken + wanted <= signal_count;
+				wanted = rade_codec_rx_wanted(c)) {
+			rade_codec_rx_demodulate(c, signal + signal_taken, features, &is_end);
+			signal_taken += wanted;
+			is_synced = rade_codec_rx_is_synced(c);
+			found += is_synced && !was_synced;
+			was_synced = is_synced;
+			rade_codec_rx_callsign(c, callsign);
+		}
+		snprintf(said, sizeof(said), "%+.0f Hz off: found %d time%s, read as %+.1f Hz, callsign %s",
+			offsets_hz[i], found, found == 1 ? "" : "s", rade_codec_rx_offset_hz(c),
+			callsign[0] ? callsign : "not read");
+		expect(found == 1 && was_synced && !strcmp(callsign, CALLSIGN)
+			&& fabs(rade_codec_rx_offset_hz(c) - offsets_hz[i]) < OFFSET_WITHIN_HZ, said);
+	}
+	rade_codec_close(c);
+	free(clean);
+	free(signal);
+}
+
 int main(void) {
 	int16_t *speech;
 	long speech_count = 0;
@@ -335,6 +443,7 @@ int main(void) {
 		return EXIT_FAILURE;
 	test_version(RADE_CODEC_V1, LOSS_EXPECTED_V1, speech, speech_count);
 	test_version(RADE_CODEC_V2, LOSS_EXPECTED_V2, speech, speech_count);
+	test_off_tune(speech);
 	if (checks_failed) {
 		printf("test_rade_codec: %d FAILED\n", checks_failed);
 		return EXIT_FAILURE;
