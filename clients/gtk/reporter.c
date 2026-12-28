@@ -28,7 +28,7 @@
 // may ask this station to come to its frequency; that is said on the screen, and
 // nothing is done of itself.
 //
-// The switch is the window's and not the radio's, as the login at QRZ.com is, and
+// The switch is the window's and not the radio's, and
 // is OFF until it is turned on. It is kept in ~/.config/zbitx/freedv.ini:
 //
 //     [reporter]

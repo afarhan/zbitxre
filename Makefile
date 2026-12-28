@@ -97,7 +97,7 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 # these are the window's, and need GLib. A radio without GLib's headers has no
 # window to build, and goes without them
 GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo \
-	$(BUILD)/test_reporter $(BUILD)/test_freedv_stations)
+	$(BUILD)/test_reporter $(BUILD)/test_freedv_stations $(BUILD)/test_qso_call)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -370,12 +370,12 @@ FREEDV_VIEW_PARTS = clients/gtk/freedv_view.c clients/gtk/freedv_calling.c
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
-	$(REPORTER_PARTS) $(FREEDV_VIEW_PARTS) \
+	clients/gtk/qso_call.c $(REPORTER_PARTS) $(FREEDV_VIEW_PARTS) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/logbook_window.h clients/gtk/keyboard.h $(REPORTER_HEADERS) $(FREEDV_VIEW_PARTS:.c=.h) wifi.h hw/gpio.h hw/board.h \
+		clients/gtk/logbook_window.h clients/gtk/keyboard.h clients/gtk/qso_call.h $(REPORTER_HEADERS) $(FREEDV_VIEW_PARTS:.c=.h) wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm
@@ -407,6 +407,10 @@ $(BUILD)/test_rtp_microphone: tests/test_rtp_microphone.c rtp_microphone.c rtp_m
 $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_microphone.c \
 		rtp_microphone.h rtp_audio.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
+
+$(BUILD)/test_qso_call: tests/test_qso_call.c clients/gtk/qso_call.c clients/gtk/qso_call.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags glib-2.0) -o $@ \
+		tests/test_qso_call.c clients/gtk/qso_call.c $$(pkg-config --libs glib-2.0)
 
 $(BUILD)/test_freedv_stations: tests/test_freedv_stations.c clients/gtk/freedv_stations.c \
 		clients/gtk/freedv_stations.h clients/gtk/freedv_calling.c \

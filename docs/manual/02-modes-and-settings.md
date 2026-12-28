@@ -275,6 +275,15 @@ sent you: a serial number, a grid or a name) and **NR** (what you sent).
 time. **WIPE** clears the fields. **?** looks up CALL in the logbook, to see
 whether you have worked them before.
 
+**In RADE2 the GTK client fills in CALL** with the callsign it hears. Before a
+contact it follows whoever is heard. The first station heard after you transmit
+is taken to be the one answering you, and stays in CALL until you SAVE or WIPE, or
+hear somebody on another frequency. A callsign you type is never replaced, and
+nor is CALL once you have filled in a report. Look at CALL before you
+SAVE: if another station was heard first after your over, it is that one's. A
+station still talking after you saved its entry is not put in again. SENT and RECV
+are yours to fill in.
+
 FT8 logs its contacts by itself.
 
 Tap an entry to select it. Entries can be deleted from the front panel's
