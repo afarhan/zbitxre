@@ -811,7 +811,11 @@ static const char *const column_names[COLUMN_BUTTONS] = { "LOG", "SET", "TERM", 
 #define UPDATE_STATUS_CONTROL "UPDATE_STATUS"
 #define RADE_HEARD_CONTROL "RADE_HEARD"
 #define RADE_NOBODY "--"
-#define RADE_HEARD_SAID "RADE2 heard: "
+#define RADE_STATUS_CONTROL "RADE_STATUS"
+// what the radio puts before a held signal's strength and offset
+#define RADE_HELD "SYNC "
+// how long another remark has the status line before RADE's figures take it
+#define REMARK_HOLDS_US (10 * G_USEC_PER_SEC)
 #define CALLSIGN_CONTROL "MYCALLSIGN"
 #define REPORTER_ROW "FREEDV_REPORTER"
 #define REPORTER_STATUS_ROW "FREEDV_STATUS"
@@ -873,6 +877,9 @@ static GtkWidget *frequency_label;
 static GtkWidget *vfo_label;
 static GtkWidget *spectrum_area;
 static GtkWidget *status_label;
+static gint64 remark_at;
+// what was last said there of the RADE signal
+static char rade_said[2 * TEXT_MAX];
 static GtkWidget *meter_label;
 static GtkWidget *list;
 static GtkWidget *list_scroller;
@@ -1006,6 +1013,7 @@ static void add_label_class(GtkWidget *label, const char *name);
 static void set_class(GtkWidget *widget, const char *name, int on);
 static void tell_taps(GtkWidget *widget, GCallback tapped, gpointer data);
 static GtkWidget *list_row_new(const char *name, GtkWidget **value);
+static const char *value_of(const char *name);
 
 // a remark on the status line, from its left end
 static void show_status(const char *text) {
@@ -1014,6 +1022,7 @@ static void show_status(const char *text) {
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_text(GTK_LABEL(status_label), text);
+	remark_at = g_get_monotonic_time();
 }
 
 // something the radio will not do until the operator puts it right: in bold,
@@ -1041,18 +1050,45 @@ static void show_voip_speaker(const char *callsign) {
 	set_class(status_label, "voip", 1);
 }
 
-// whose signal RADE2 hears, for as long as nothing else is said on the line
-static void show_rade_heard(const char *callsign) {
-	char text[TEXT_MAX];
+// whether the status line is free for RADE's figures, which change several
+// times a second: a warning and a VoIP speaker keep it, another remark has
+// its time
+static int is_line_free(void) {
+	const char *shown = gtk_label_get_text(GTK_LABEL(status_label));
+	GtkStyleContext *style = gtk_widget_get_style_context(status_label);
 
-	if (!strcmp(callsign, RADE_NOBODY)) {
-		if (g_str_has_prefix(gtk_label_get_text(GTK_LABEL(status_label)), RADE_HEARD_SAID))
+	if (gtk_style_context_has_class(style, "warning") || gtk_style_context_has_class(style, "voip"))
+		return 0;
+	return shown[0] == 0 || !strcmp(shown, rade_said)
+		|| g_get_monotonic_time() - remark_at > REMARK_HOLDS_US;
+}
+
+// whose signal RADE hears, how strong it is and how far off tune. A callsign
+// just read is said at once, the rest when the line is free
+static void show_rade(int is_callsign_new) {
+	const char *mode = value_of("MODE");
+	const char *status = value_of(RADE_STATUS_CONTROL);
+	const char *callsign = value_of(RADE_HEARD_CONTROL);
+	int is_held = g_str_has_prefix(status, RADE_HELD);
+	int is_heard = !strcmp(mode, "RADE2") && callsign[0] != 0 && strcmp(callsign, RADE_NOBODY);
+	const char *figures = is_held ? status + strlen(RADE_HELD) : "";
+	char text[sizeof(rade_said)];
+
+	if (!g_str_has_prefix(mode, "RADE") || (!is_held && !is_heard)) {
+		if (rade_said[0] != 0 && !strcmp(gtk_label_get_text(GTK_LABEL(status_label)), rade_said))
 			show_status("");
+		rade_said[0] = 0;
 		return;
 	}
-	snprintf(text, sizeof(text), RADE_HEARD_SAID "%s", callsign);
+	if (!(is_callsign_new && is_heard) && !is_line_free())
+		return;
+	if (is_heard)
+		snprintf(text, sizeof(text), "%.8s heard: %.32s%s%.32s", mode, callsign, is_held ? "  " : "", figures);
+	else
+		snprintf(text, sizeof(text), "%.8s: %.32s", mode, figures);
 	set_class(status_label, "qso", 0);
 	show_status(text);
+	snprintf(rade_said, sizeof(rade_said), "%s", text);
 }
 
 // CW read off the air: the characters join the end of what was read
@@ -2246,10 +2282,9 @@ static void handle_line(const char *name, char *value) {
 	snprintf(k->value, CONTROL_VALUE_MAX, "%s", value);
 	if (!strcmp(name, VOIP_SPEAKER_CONTROL))
 		show_voip_speaker(value);
-	if (!strcmp(name, RADE_HEARD_CONTROL))
-		show_rade_heard(value);
-	if (!strcmp(name, "MODE") && strcmp(value, "RADE2"))
-		show_rade_heard(RADE_NOBODY);
+	if (!strcmp(name, RADE_HEARD_CONTROL) || !strcmp(name, RADE_STATUS_CONTROL)
+			|| !strcmp(name, "MODE"))
+		show_rade(!strcmp(name, RADE_HEARD_CONTROL));
 	if (!strcmp(name, UPDATE_STATUS_CONTROL))
 		update_view_take(value);
 	if (!strcmp(name, "FREQ"))
