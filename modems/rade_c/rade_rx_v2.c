@@ -78,6 +78,19 @@
 /* Timing adjustment threshold (sym_len / 4 = 40) */
 #define TIMING_SHIFT  (RADE_V2_SYM_LEN / 4)
 
+/* Wrong carrier detector, FreeDV's (see update_wrong_k()) */
+#define WK_T          0.08f    /* idle: carriers are aligned when rho is above this    */
+#define WK_SYNC_ALPHA 0.96f    /* sync: IIR coeff for smoothed rho (~0.5 s)            */
+#define WK_SYNC_T     -0.05f   /* sync: drop to idle when smoothed rho is below this   */
+#define DIR_T         1.0f     /* mistune: threshold on |slope - bias| (deg/sample)    */
+#define DIR_NMIN      50       /* mistune: min symbols of evidence                     */
+#define DIR_TIMEOUT   100      /* mistune: symbols after last veto/drop it stays active */
+/* zbitxre, 28 December 2026: FreeDV's receiver refuses a signal whose carriers
+   are off by one. Here it is taken, one carrier along; see wrong_k_hop(). A
+   reading this far out is trusted to say which way, in Hz */
+#define WK_NEAR_EDGE  25.0f
+#define CARRIER_HZ    ((float)RADE_FS / RADE_V2_M)
+
 /*---------------------------------------------------------------------------*\
                            INITIALIZATION
 \*---------------------------------------------------------------------------*/
@@ -133,6 +146,13 @@ int rade_rx_v2_init(rade_rx_v2_state *rx, int bpf_en) {
     /* Phase rotator starts at 1+0j */
     rx->rx_phase.real = 1.0f;
     rx->rx_phase.imag = 0.0f;
+
+    /* Wrong carrier detector */
+    float w_mean = 0.0f;
+    for (int c = 0; c < RADE_V2_NC; c++) w_mean += rx->ofdm.w[c];
+    w_mean /= RADE_V2_NC;
+    rx->fc       = w_mean * (float)RADE_FS / (2.0f * (float)M_PI);
+    rx->dir_last = -1000000;
 
     return 0;
 }
@@ -229,6 +249,107 @@ static void detect_signal(rade_rx_v2_state *rx, int *sig_det, int *sine_det) {
     if (rho <= 0.0f) rho = 1e-6f;
     float snr_raw = 10.0f * log10f(rho / (1.0f - rho)) - rx->snr_offset_dB;
     rx->snr_est_dB = rx->snr_corr_a * snr_raw + rx->snr_corr_b;
+}
+
+/*---------------------------------------------------------------------------*\
+                       WRONG CARRIER DETECTOR
+\*---------------------------------------------------------------------------*/
+
+/* Frequency offset from the phase of the CP autocorrelation, Hz. It covers
+   +/-31.25 Hz only, half the distance between carriers, and repeats beyond. */
+static float measured_offset(const rade_rx_v2_state *rx) {
+    int dg = (int)rx->delta_hat_g;
+    return -atan2f(rx->Ry_smooth[dg].imag, rx->Ry_smooth[dg].real)
+           * (float)RADE_FS / (2.0f * (float)M_PI * RADE_V2_M);
+}
+
+/* sum_n a[n] conj(b[n]), rotated by exp(j theta), double precision accumulation */
+static void corr_rot(const RADE_COMP *a, const RADE_COMP *b, int n, double theta,
+                     double *re, double *im) {
+    double cr = 0.0, ci = 0.0;
+    for (int k = 0; k < n; k++) {
+        cr += (double)a[k].real * b[k].real + (double)a[k].imag * b[k].imag;
+        ci += (double)a[k].imag * b[k].real - (double)a[k].real * b[k].imag;
+    }
+    double c = cos(theta), s = sin(theta);
+    *re = cr * c - ci * s;
+    *im = cr * s + ci * c;
+}
+
+/* Wrong carrier detector and mistune direction, time domain, no timing or DFT.
+   Port of radae_v2.py _update_wrong_k().
+
+   rho is the normalised autocorrelation of the received signal at a lag of one
+   frame, 2(Ncp+M) samples, over the last WK_N symbols. The encoder output is
+   smooth from frame to frame, so rho > 0 when the carriers are aligned. A freq
+   error of k carriers (k*Fs/M Hz) rotates each carrier by 2 pi k Fs/M 2(Ncp+M)/Fs
+   = 5 pi k per frame, so rho changes sign for k = +/-1 (k = +/-2 is not detected).
+
+   Mistune direction: at lags 2(Ncp+M) +/- d (d inside the CP) each carrier adds a
+   phase proportional to its frequency, so angle(R(+d) R(-d)*)/(2d) measures where
+   the frame to frame correlated energy sits, ~360 Fs/M/Fs deg/sample per carrier
+   of offset. Accumulated while acquisition is being vetoed. */
+static void update_wrong_k(rade_rx_v2_state *rx) {
+    const int    L   = RADE_V2_SYM_LEN;
+    const int    N   = RADE_V2_WK_N;
+    const int    D   = RADE_V2_DIR_D;
+    const int    lag = 2 * L;
+    const int    n0  = RADE_V2_WK_BUF_SIZE - N * L;
+    const double Fs  = (double)RADE_FS;
+    const RADE_COMP *y = rx->wk_buf;
+
+    float f = (rx->state == RADE_RX_V2_IDLE) ? measured_offset(rx) : rx->freq_offset;
+
+    const RADE_COMP *a = &y[n0];
+    const RADE_COMP *b = &y[n0 - lag];
+    double c_re, c_im;
+    corr_rot(a, b, N * L, -2.0 * M_PI * f * lag / Fs, &c_re, &c_im);
+    double pa = 0.0, pb = 0.0;
+    for (int k = 0; k < N * L; k++) {
+        pa += (double)a[k].real * a[k].real + (double)a[k].imag * a[k].imag;
+        pb += (double)b[k].real * b[k].real + (double)b[k].imag * b[k].imag;
+    }
+    double p = 0.5 * (pa + pb) + 1e-12;
+    rx->rho     = (float)(c_re / p);
+    rx->wrong_k = (rx->rho < WK_T);
+
+    /* mistune direction, active for DIR_TIMEOUT symbols after a veto or in sync drop */
+    if (rx->state != RADE_RX_V2_IDLE || rx->s - rx->dir_last > DIR_TIMEOUT) {
+        rx->dir_Q.real = rx->dir_Q.imag = 0.0f;
+        rx->dir_n   = 0;
+        rx->mistune = 0;
+        return;
+    }
+    double R_re[2], R_im[2];
+    const int d_list[2] = {D, -D};
+    for (int j = 0; j < 2; j++) {
+        int d = d_list[j];
+        double theta = -2.0 * M_PI * ((double)f * (lag + d) + (double)rx->fc * d) / Fs;
+        corr_rot(a, &y[n0 - lag - d], N * L, theta, &R_re[j], &R_im[j]);
+    }
+    /* dir_Q += R(+d) conj(R(-d)) */
+    rx->dir_Q.real += (float)(R_re[0] * R_re[1] + R_im[0] * R_im[1]);
+    rx->dir_Q.imag += (float)(R_im[0] * R_re[1] - R_re[0] * R_im[1]);
+    rx->dir_n++;
+    rx->dir_slope = atan2f(rx->dir_Q.imag, rx->dir_Q.real) * 180.0f / (float)M_PI / (2.0f * D)
+                    - RADE_V2_DIR_BIAS;
+    if (rx->dir_n >= DIR_NMIN && fabsf(rx->dir_slope) > DIR_T)
+        rx->mistune = (rx->dir_slope > 0.0f) ? 1 : -1;
+    else
+        rx->mistune = 0;
+}
+
+/* zbitxre: how far to move the offset measured, when rho says the carriers are
+   off by one: a carrier up or down, or 0 if they are not, or it cannot be told
+   which. A reading near one edge of the range is of a signal just past the
+   other; for the rest the mistune direction says, after a second or so. A
+   signal more than 87.5 Hz off is taken for one on the other side. */
+static float wrong_k_hop(const rade_rx_v2_state *rx, float measured) {
+    if (rx->rho >= -WK_T)
+        return 0.0f;
+    if (fabsf(measured) >= WK_NEAR_EDGE)
+        return (measured > 0.0f) ? -CARRIER_HZ : CARRIER_HZ;
+    return CARRIER_HZ * rx->mistune;
 }
 
 /*---------------------------------------------------------------------------*\
@@ -432,6 +553,8 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
     /* --- Shift rx_buf, append new samples --- */
     memmove(rx->rx_buf, &rx->rx_buf[nin], sizeof(RADE_COMP) * (buf_size - nin));
     memcpy(&rx->rx_buf[buf_size - nin], rx_samples, sizeof(RADE_COMP) * nin);
+    memmove(rx->wk_buf, &rx->wk_buf[nin], sizeof(RADE_COMP) * (RADE_V2_WK_BUF_SIZE - nin));
+    memcpy(&rx->wk_buf[RADE_V2_WK_BUF_SIZE - nin], rx_samples, sizeof(RADE_COMP) * nin);
 
     /* --- CP autocorrelation --- */
     compute_autocorr(rx);
@@ -439,6 +562,9 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
     /* --- Signal detection --- */
     int sig_det, sine_det;
     detect_signal(rx, &sig_det, &sine_det);
+
+    /* --- Wrong carrier detector --- */
+    update_wrong_k(rx);
 
     /* --- State machine --- */
     int valid_output = 0;
@@ -452,19 +578,31 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         else
             rx->count = 0;
 
+        /* Carriers off by one (freq offset outside +/-Fs/(2M)): move to the right
+           ones. If it can't be told which, don't sync, and reset Ry_smooth (like
+           EOO) so it must build up again before the next attempt. */
+        float measured = measured_offset(rx);
+        float hop      = wrong_k_hop(rx, measured);
+        if (rx->count == 5 && rx->wrong_k && hop == 0.0f) {
+            rx->count    = 0;
+            rx->dir_last = rx->s;
+            memset(rx->Ry_smooth, 0, sizeof(rx->Ry_smooth));
+            if (rx->verbose)
+                fprintf(stderr, "sync: acquisition put off (wrong carrier) rho=%.2f\n", rx->rho);
+        }
+
         if (rx->count == 5) {
             /* Acquire: set initial timing/freq from argmax */
-            int   dg            = (int)rx->delta_hat_g;
-            float delta_phi     = atan2f(rx->Ry_smooth[dg].imag,
-                                         rx->Ry_smooth[dg].real);
             rx->delta_hat       = rx->delta_hat_g;
             rx->delta_rate      = 0.0f;
-            rx->freq_offset     = -delta_phi * (float)RADE_FS / (2.0f * (float)M_PI * RADE_V2_M);
+            rx->freq_offset     = measured + hop;
             rx->count           = 0;
             rx->count1          = 0;
             rx->frame_sync_even = 0.0f;
             rx->frame_sync_odd  = 0.0f;
             rx->eoo_smooth      = 0.0f;
+            /* a whole carrier turns the sign of rho */
+            rx->rho_sync        = (hop != 0.0f) ? -rx->rho : rx->rho;
             rx->n_acq++;
             next_state = RADE_RX_V2_SYNC;
 
@@ -480,6 +618,11 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         float delta_phi     = atan2f(rx->Ry_smooth[dg].imag,
                                      rx->Ry_smooth[dg].real);
         rx->freq_offset_g   = -delta_phi * (float)RADE_FS / (2.0f * (float)M_PI * RADE_V2_M);
+        /* zbitxre, 28 December 2026: the measure repeats every carrier, 62.5 Hz, so
+           that a signal near 31 Hz off reads now +31, now -31, and was let go as a
+           new signal. Of the offsets it could mean, the one nearest that being
+           followed is taken. FreeDV's receiver does not do this. */
+        rx->freq_offset_g  += CARRIER_HZ * roundf((rx->freq_offset - rx->freq_offset_g) / CARRIER_HZ);
         float delta_err     = (float)rx->delta_hat_g - rx->delta_hat;
         rx->delta_rate     += DELTA_KI * delta_err;
         if (rx->delta_rate >  DELTA_RATE_MAX) rx->delta_rate =  DELTA_RATE_MAX;
@@ -509,6 +652,20 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
             next_state = RADE_RX_V2_IDLE;
             rx->count  = 0;
             rx->count1 = 0;
+        }
+
+        /* A wrong carrier sync that got past the check in idle (e.g. an interfering
+           tone corrupted the freq estimate) gives a sustained -ve rho: drop to idle */
+        rx->rho_sync = WK_SYNC_ALPHA * rx->rho_sync + (1.0f - WK_SYNC_ALPHA) * rx->rho;
+        if (rx->rho_sync < WK_SYNC_T) {
+            next_state   = RADE_RX_V2_IDLE;
+            rx->count    = 0;
+            rx->count1   = 0;
+            rx->rho_sync = 0.0f;
+            rx->dir_last = rx->s;
+            memset(rx->Ry_smooth, 0, sizeof(rx->Ry_smooth));
+            if (rx->verbose)
+                fprintf(stderr, "sync: dropped (wrong carrier)\n");
         }
 
         /* Extract freq-corrected symbol */

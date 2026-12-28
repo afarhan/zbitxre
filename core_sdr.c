@@ -293,7 +293,7 @@ static atomic_int reset_wanted = 0;
 
 #define MICROS_PER_MILLI 1000
 #define MILLIONTHS 1000000.0
-//speech, and RADE2 with it, is on the lower sideband below this
+//speech, and RADE1 with it, is on the lower sideband below this
 #define LOWER_SIDEBAND_BELOW_HZ 10000000
 #define SAMPLE_FULL_SCALE 2147483647.0
 #define MOD_SAMPLES 48
@@ -1502,13 +1502,13 @@ void sdr_request(char *request, char *response){
 			rx_wanted->mode = MODE_AM;
 		else if (!strcmp(value, "DIGI"))
 			rx_wanted->mode = MODE_DIGITAL;
-		else if (!strcmp(value, "USB"))
+		//RADE2 is on the upper sideband on every band, as FreeDV asks
+		else if (!strcmp(value, "USB") || !strcmp(value, "RADE2"))
 			rx_wanted->mode = MODE_USB;
-		//RADE1 and RADE2 are sent as speech is, on the sideband of the
-		//band; the modem, modems/modem_rade.c, does the rest. VOIP is
-		//heard on the band's sideband, and sends nothing
-		else if (!strcmp(value, "RADE1") || !strcmp(value, "RADE2")
-				|| !strcmp(value, "VOIP"))
+		//RADE1 is sent as speech is, on the sideband of the band; the
+		//modem, modems/modem_rade.c, does the rest and says why the two
+		//differ. VOIP is heard on the band's sideband, and sends nothing
+		else if (!strcmp(value, "RADE1") || !strcmp(value, "VOIP"))
 			rx_wanted->mode = freq_hdr < LOWER_SIDEBAND_BELOW_HZ ? MODE_LSB : MODE_USB;
 		else {
 			strcpy(response, "error");

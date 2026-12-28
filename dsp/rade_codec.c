@@ -62,6 +62,17 @@
 // it speaks, at the start and after rade_codec_rx_synthesis_begin();
 // rade_codec_rx_synthesise() gives nothing for those.
 //
+// THE CALLSIGN
+//
+// With each frame of version 2's signal goes one bit that is not speech, and
+// freedv-gui 3.0 sends the operator's callsign in them, over and over.
+// rade_codec_tx_set_callsign() gives the one to be sent, from the next
+// rade_codec_tx_begin() on, and rade_codec_rx_callsign() the one that has been
+// heard, once each time it has come whole. rade_text.c does the work. With no
+// callsign set the bits are left as version 2 has them. Version 1 has its
+// sender's callsign in the frame that ends an over, in a way of its own, and it
+// is neither sent nor read here.
+//
 // The transmitter and the receiver are apart, and one thread may use the
 // one while another uses the other. Neither is for two threads at once.
 
@@ -94,10 +105,18 @@ struct rade_codec {
 	float *rx_features;
 	// the bits version 1's sender puts in the end of an over
 	float *rx_eoo_bits;
+	struct rade_text_tx tx_text;
+	struct rade_text_rx rx_text;
+	char rx_callsign[RADE_TEXT_ROOM];
+	int is_rx_callsign_new;
 };
 
 // the library is begun once, for however many codecs are open
 static int codecs_open;
+
+static int is_version_2(const struct rade_codec *c) {
+	return (c->flags & RADE_MODE_V2) != 0;
+}
 
 static struct rade *session_open(struct rade_codec *c) {
 	return rade_open(NO_MODEL_FILE, c->flags);
@@ -115,6 +134,7 @@ struct rade_codec *rade_codec_open(int version) {
 	c->flags = RADE_VERBOSE_0 | (version == RADE_CODEC_V2 ? RADE_MODE_V2 : 0);
 	c->tx = session_open(c);
 	c->rx = session_open(c);
+	rade_text_rx_clear(&c->rx_text);
 	c->analysis = radae_analysis_new();
 	c->synthesis = radae_synthesis_new();
 	if (c->tx == NULL || c->rx == NULL || c->analysis == NULL || c->synthesis == NULL)
@@ -160,11 +180,16 @@ void rade_codec_close(struct rade_codec *c) {
 
 /* sending */
 
+void rade_codec_tx_set_callsign(struct rade_codec *c, const char *callsign) {
+	rade_text_tx_set(&c->tx_text, callsign);
+}
+
 void rade_codec_tx_begin(struct rade_codec *c) {
 	rade_close(c->tx);
 	c->tx = session_open(c);
 	radae_analysis_reset(c->analysis);
 	c->tx_features_held = 0;
+	rade_text_tx_begin(&c->tx_text);
 }
 
 void rade_codec_tx_analyse(struct rade_codec *c, const int16_t speech[RADE_CODEC_SPEECH_FRAME],
@@ -189,6 +214,8 @@ int rade_codec_tx_modulate(struct rade_codec *c, const float features[RADE_CODEC
 	if (c->tx_features_held < c->tx_features_wanted)
 		return 0;
 	c->tx_features_held = 0;
+	if (is_version_2(c))
+		rade_tx_set_data_symbol(c->tx, rade_text_tx_next(&c->tx_text));
 	return take_real(c->tx_signal, rade_tx(c->tx, c->tx_signal, c->tx_features), modem);
 }
 
@@ -205,6 +232,8 @@ int rade_codec_tx_end(struct rade_codec *c, float modem[RADE_CODEC_MODEM_MOST]) 
 void rade_codec_rx_begin(struct rade_codec *c) {
 	rade_close(c->rx);
 	c->rx = session_open(c);
+	rade_text_rx_clear(&c->rx_text);
+	c->is_rx_callsign_new = 0;
 	rade_codec_rx_synthesis_begin(c);
 }
 
@@ -212,6 +241,20 @@ void rade_codec_rx_begin(struct rade_codec *c) {
 // changes from call to call, as the receiver follows the sender's clock
 int rade_codec_rx_wanted(struct rade_codec *c) {
 	return rade_nin(c->rx);
+}
+
+// the bit that came with a frame. When the signal is lost, so is the place in
+// the callsign
+static void hear_symbol(struct rade_codec *c, int is_frame) {
+	char text[RADE_TEXT_ROOM];
+
+	if (is_frame && rade_text_rx_symbol(&c->rx_text, rade_rx_get_data_symbol(c->rx), text)
+			&& rade_text_is_callsign(text)) {
+		strcpy(c->rx_callsign, text);
+		c->is_rx_callsign_new = 1;
+	}
+	if (!rade_sync(c->rx))
+		rade_text_rx_clear(&c->rx_text);
 }
 
 // rade_codec_rx_wanted() samples are taken. What is returned is how many
@@ -229,9 +272,11 @@ int rade_codec_rx_demodulate(struct rade_codec *c, const float *modem,
 	}
 	*is_end = 0;
 	// version 1 gives the bits its sender put in the end of an over, which
-	// freedv-gui fills with the sender's callsign; they are kept and not
+	// freedv-gui 2 fills with the sender's callsign; they are kept and not
 	// yet used
 	floats = rade_rx(c->rx, c->rx_features, is_end, c->rx_eoo_bits, c->rx_signal);
+	if (is_version_2(c))
+		hear_symbol(c, floats > 0);
 	if (floats <= 0)
 		return 0;
 	memcpy(features, c->rx_features, floats * sizeof(float));
@@ -259,4 +304,12 @@ float rade_codec_rx_snr_db(struct rade_codec *c) {
 
 float rade_codec_rx_offset_hz(struct rade_codec *c) {
 	return rade_freq_offset(c->rx);
+}
+
+int rade_codec_rx_callsign(struct rade_codec *c, char callsign[RADE_TEXT_ROOM]) {
+	if (!c->is_rx_callsign_new)
+		return 0;
+	c->is_rx_callsign_new = 0;
+	strcpy(callsign, c->rx_callsign);
+	return 1;
 }

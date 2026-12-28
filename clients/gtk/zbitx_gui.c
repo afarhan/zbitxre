@@ -274,6 +274,15 @@
 // and the window has not yet is the terminal behind TERM, which is shown
 // dim and does nothing. The window has no MENU button.
 //
+// The window running on the radio's own screen can put the station on FreeDV
+// Reporter in RADE1 and RADE2, reporter.c. FREEDV_REPORTER in CONNECTIONS is its
+// switch, and FREEDV_STATUS under it is what has come of it. A window on
+// another computer has neither, so that a station is never reported twice. While
+// it is ON the others on the site are listed in RADE1 and RADE2 as FT8's messages
+// are, with the graph and the waterfall in the right half, freedv_view.c; a tap on
+// one tunes to it. Under the list of controls are the buttons to FreeDV's calling
+// frequencies, whether it is ON or not.
+//
 // A control has its name over its value, in cyan, in the middle of its
 // tile with a little room above it: the author found the names too small
 // and too faint in grey at the tiles' corners. The frequency's two lines
@@ -502,6 +511,9 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "qso_call.h"
+#include "freedv_view.h"
+#include "reporter.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -798,7 +810,17 @@ static const char *const column_names[COLUMN_BUTTONS] = { "LOG", "SET", "TERM", 
 #define RADIO_KEY_CONTROL "RADIO_KEY"
 #define UPDATE_CONTROL "UPDATE"
 #define UPDATE_STATUS_CONTROL "UPDATE_STATUS"
+#define RADE_HEARD_CONTROL "RADE_HEARD"
+#define RADE_NOBODY "--"
+#define RADE_STATUS_CONTROL "RADE_STATUS"
+// what the radio puts before a held signal's strength and offset
+#define RADE_HELD "SYNC "
+// how long another remark has the status line before RADE's figures take it
+#define REMARK_HOLDS_US (10 * G_USEC_PER_SEC)
 #define CALLSIGN_CONTROL "MYCALLSIGN"
+#define REPORTER_ROW "FREEDV_REPORTER"
+#define REPORTER_STATUS_ROW "FREEDV_STATUS"
+#define REPORTER_FILE "freedv.ini"
 // what the sbitx's control knob changes while the frequency is selected
 #define VOLUME_CONTROL "AUDIO"
 #define WINDOW_NAME "zbitx"
@@ -856,11 +878,16 @@ static GtkWidget *frequency_label;
 static GtkWidget *vfo_label;
 static GtkWidget *spectrum_area;
 static GtkWidget *status_label;
+static gint64 remark_at;
+// what was last said there of the RADE signal
+static char rade_said[2 * TEXT_MAX];
 static GtkWidget *meter_label;
 static GtkWidget *list;
 static GtkWidget *list_scroller;
 static GtkWidget *messages;
 static GtkWidget *messages_scroller;
+static GtkWidget *stations_view;
+static GtkWidget *calling_grid;
 static GtkWidget *bins_scroller;
 static GtkWidget *bin_rows[JTTY_BINS];
 static GtkWidget *bin_hz_labels[JTTY_BINS];
@@ -987,6 +1014,7 @@ static void add_label_class(GtkWidget *label, const char *name);
 static void set_class(GtkWidget *widget, const char *name, int on);
 static void tell_taps(GtkWidget *widget, GCallback tapped, gpointer data);
 static GtkWidget *list_row_new(const char *name, GtkWidget **value);
+static const char *value_of(const char *name);
 
 // a remark on the status line, from its left end
 static void show_status(const char *text) {
@@ -995,6 +1023,7 @@ static void show_status(const char *text) {
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_text(GTK_LABEL(status_label), text);
+	remark_at = g_get_monotonic_time();
 }
 
 // something the radio will not do until the operator puts it right: in bold,
@@ -1020,6 +1049,47 @@ static void show_voip_speaker(const char *callsign) {
 	show_status(text);
 	set_class(status_label, "qso", 0);
 	set_class(status_label, "voip", 1);
+}
+
+// whether the status line is free for RADE's figures, which change several
+// times a second: a warning and a VoIP speaker keep it, another remark has
+// its time
+static int is_line_free(void) {
+	const char *shown = gtk_label_get_text(GTK_LABEL(status_label));
+	GtkStyleContext *style = gtk_widget_get_style_context(status_label);
+
+	if (gtk_style_context_has_class(style, "warning") || gtk_style_context_has_class(style, "voip"))
+		return 0;
+	return shown[0] == 0 || !strcmp(shown, rade_said)
+		|| g_get_monotonic_time() - remark_at > REMARK_HOLDS_US;
+}
+
+// whose signal RADE hears, how strong it is and how far off tune. A callsign
+// just read is said at once, the rest when the line is free
+static void show_rade(int is_callsign_new) {
+	const char *mode = value_of("MODE");
+	const char *status = value_of(RADE_STATUS_CONTROL);
+	const char *callsign = value_of(RADE_HEARD_CONTROL);
+	int is_held = g_str_has_prefix(status, RADE_HELD);
+	int is_heard = !strcmp(mode, "RADE2") && callsign[0] != 0 && strcmp(callsign, RADE_NOBODY);
+	const char *figures = is_held ? status + strlen(RADE_HELD) : "";
+	char text[sizeof(rade_said)];
+
+	if (!g_str_has_prefix(mode, "RADE") || (!is_held && !is_heard)) {
+		if (rade_said[0] != 0 && !strcmp(gtk_label_get_text(GTK_LABEL(status_label)), rade_said))
+			show_status("");
+		rade_said[0] = 0;
+		return;
+	}
+	if (!(is_callsign_new && is_heard) && !is_line_free())
+		return;
+	if (is_heard)
+		snprintf(text, sizeof(text), "%.8s heard: %.32s%s%.32s", mode, callsign, is_held ? "  " : "", figures);
+	else
+		snprintf(text, sizeof(text), "%.8s: %.32s", mode, figures);
+	set_class(status_label, "qso", 0);
+	show_status(text);
+	snprintf(rade_said, sizeof(rade_said), "%s", text);
 }
 
 // CW read off the air: the characters join the end of what was read
@@ -1453,10 +1523,38 @@ static void show_meter(void) {
 
 static void put_again(GtkWidget *widget, int x, int y, int width, int height);
 
+static int is_rade(void) {
+	return !strcmp(mode_group(), "RADE");
+}
+
+static int are_stations_shown(void) {
+	return is_rade() && reporter_is_on();
+}
+
+// where the graph and the waterfall are
+enum graph_place {
+	GRAPH_NOWHERE,
+	GRAPH_WHOLE,
+	GRAPH_BESIDE_MESSAGES,
+	GRAPH_BESIDE_STATIONS,
+};
+
+static enum graph_place graph_place_now(void) {
+	if (is_jtty())
+		return GRAPH_NOWHERE;
+	if (!strcmp(mode_group(), MESSAGES_GROUP))
+		return GRAPH_BESIDE_MESSAGES;
+	if (are_stations_shown())
+		return GRAPH_BESIDE_STATIONS;
+	return GRAPH_WHOLE;
+}
+
 // in FT8 the list of messages has the left half of where the graph and the
 // waterfall are, and they have the right half, down to the foot of the
 // window as the list is; in JTTY the list of the bins has it all, and they
-// are not shown; in the other modes they have it all.
+// are not shown; in RADE1 and RADE2 the list of FreeDV's stations, if there is
+// one, has the left half as FT8's has, down to the bottom row; in the other modes
+// they have it all.
 //
 // They are placed only while they are shown. GTK does not give a hidden
 // widget the new size it is asked for, and shows it again at the old one:
@@ -1464,22 +1562,22 @@ static void put_again(GtkWidget *widget, int x, int y, int width, int height);
 // half as wide and down to the foot of the window, as in FT8, and covered
 // 2TONE's RX, leaving no way to stop transmitting from the window
 static void place_graph(void) {
-	static int was_beside_messages = -1;
-	static int was_shown = -1;
-	int is_beside_messages = !strcmp(mode_group(), MESSAGES_GROUP);
-	int is_shown = !is_jtty();
+	static enum graph_place was_at = GRAPH_NOWHERE;
+	enum graph_place at = graph_place_now();
 
-	gtk_widget_set_visible(spectrum_area, is_shown);
+	gtk_widget_set_visible(spectrum_area, at != GRAPH_NOWHERE);
 
-	if (is_beside_messages == was_beside_messages && is_shown == was_shown)
+	if (at == was_at)
 		return;
-	was_shown = is_shown;
-	if (!is_shown)
+	was_at = at;
+	if (at == GRAPH_NOWHERE)
 		return;
-	was_beside_messages = is_beside_messages;
-	if (is_beside_messages)
+	if (at == GRAPH_BESIDE_MESSAGES)
 		put_again(spectrum_area, GRAPH_LEFT + MESSAGES_WIDTH, MIDDLE_TOP + STATUS_HEIGHT,
 			GRAPH_WIDTH - MESSAGES_WIDTH, PANEL_HEIGHT - MIDDLE_TOP - STATUS_HEIGHT);
+	else if (at == GRAPH_BESIDE_STATIONS)
+		put_again(spectrum_area, GRAPH_LEFT + MESSAGES_WIDTH, MIDDLE_TOP + STATUS_HEIGHT,
+			GRAPH_WIDTH - MESSAGES_WIDTH, GRAPH_HEIGHT + FALL_HEIGHT);
 	else
 		put_again(spectrum_area, GRAPH_LEFT, MIDDLE_TOP + STATUS_HEIGHT, GRAPH_WIDTH,
 			GRAPH_HEIGHT + FALL_HEIGHT);
@@ -1563,6 +1661,8 @@ static void drop_all_bins(void) {
 static void show_values(void) {
 	int i;
 
+	if (is_on("TX") && !strcmp(value_of("MODE"), "RADE2"))
+		qso_call_sent(dial_hz);
 	if (focus != ON_FREQUENCY && !is_row_shown(&rows[focus]))
 		focus = ON_FREQUENCY;
 	if (focus == ON_FREQUENCY)
@@ -1582,6 +1682,9 @@ static void show_values(void) {
 	place_graph();
 	gtk_widget_queue_draw(wheel_area);
 	gtk_widget_set_visible(messages_scroller, !strcmp(mode_group(), MESSAGES_GROUP));
+	gtk_widget_set_visible(stations_view, are_stations_shown());
+	gtk_widget_set_visible(calling_grid, is_rade());
+	freedv_view_radio_changed();
 	gtk_widget_set_visible(bins_scroller, is_jtty());
 	show_bins();
 	gtk_widget_queue_draw(spectrum_area);
@@ -1595,6 +1698,28 @@ static void send_line(const char *name, const char *value) {
 	snprintf(line, sizeof(line), "%.*s %.*s\n", CONTROL_NAME_MAX - 1, name,
 		CONTROL_VALUE_MAX - 1, value);
 	g_output_stream_write_all(writer, line, strlen(line), NULL, NULL, NULL);
+}
+
+// what the log's entry has beside CALL
+static int is_of_the_entry(const char *control) {
+	static const char *const names[] = {
+		"SENT", "RECV", "EXCH", "NR",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (!strcmp(control, names[i]))
+			return 1;
+	}
+	return 0;
+}
+
+static void send_from_log(const char *word, const char *rest) {
+	if (!strcmp(word, "CALL"))
+		qso_call_written(rest);
+	if (rest[0] != 0 && is_of_the_entry(word))
+		qso_call_entry_begun();
+	send_line(word, rest);
 }
 
 // the radio is sent where the receiver listens
@@ -2091,6 +2216,7 @@ static void take_radio_frequency(int hz) {
 	dial_hz = hz;
 	if (is_offset("RIT"))
 		dial_hz -= atoi(value_of("RIT_DELTA"));
+	reporter_tuned(dial_hz);
 	// a VFO never used is put here once, and does not follow after
 	if (vfo_dial_hz[vfo_in_waiting()] == 0)
 		vfo_dial_hz[vfo_in_waiting()] = dial_hz;
@@ -2105,11 +2231,16 @@ static void take_kept_dial(const char *name, int hz) {
 static void fill_settings(void);
 static int is_page_shown(const char *name);
 
+static void log_who_is_heard(const char *callsign);
+
 static void handle_line(const char *name, char *value) {
 	struct known *k;
 
 	// the logbook's window takes what is its own of every line
 	logbook_window_took(name, value);
+	if (!strcmp(name, "CALL"))
+		qso_call_written(value);
+	reporter_took(name, value);
 	if (!strcmp(name, "LOG") || !strcmp(name, "LOG_LIST"))
 		return;
 
@@ -2180,6 +2311,11 @@ static void handle_line(const char *name, char *value) {
 	snprintf(k->value, CONTROL_VALUE_MAX, "%s", value);
 	if (!strcmp(name, VOIP_SPEAKER_CONTROL))
 		show_voip_speaker(value);
+	if (!strcmp(name, RADE_HEARD_CONTROL) || !strcmp(name, RADE_STATUS_CONTROL)
+			|| !strcmp(name, "MODE"))
+		show_rade(!strcmp(name, RADE_HEARD_CONTROL));
+	if (!strcmp(name, RADE_HEARD_CONTROL))
+		log_who_is_heard(value);
 	if (!strcmp(name, UPDATE_STATUS_CONTROL))
 		update_view_take(value);
 	if (!strcmp(name, "FREQ"))
@@ -2216,6 +2352,8 @@ static void disconnect(const char *why) {
 	g_clear_object(&reader);
 	writer = NULL;
 	g_clear_object(&connection);
+	reporter_radio_lost();
+	qso_call_radio_lost();
 	through = NOT_THROUGH;
 	snprintf(text, sizeof(text), "%s: %s; trying again", radio_name, why);
 	show_status(text);
@@ -3778,6 +3916,41 @@ static GtkWidget *create_wifi_key_page(void) {
 }
 
 // the two screens' rows, made afresh each time they are shown. The
+static void act_on_reporter_row(gpointer unused) {
+	int is_kept = reporter_switch();
+
+	(void)unused;
+	fill_settings();
+	show_values();
+	if (reporter_is_on())
+		show_status("your callsign, grid and frequency are now public, at qso.freedv.org");
+	else
+		show_status("the station is off FreeDV Reporter");
+	if (!is_kept)
+		show_warning("FREEDV_REPORTER could not be kept for the next start");
+}
+
+static void show_reporter(void) {
+	freedv_view_say(reporter_status(), reporter_is_listed());
+	if (is_page_shown(PAGE_CONNECTIONS))
+		fill_settings();
+}
+
+static void add_reporter_rows(void) {
+	GtkWidget *value;
+	GtkWidget *row = list_row_new(REPORTER_ROW, &value);
+	const char *said = "OFF";
+
+	if (reporter_is_on())
+		said = "ON";
+	gtk_label_set_text(GTK_LABEL(value), said);
+	page_row_add(connections_list, row, act_on_reporter_row, NULL);
+	row = list_row_new(REPORTER_STATUS_ROW, &value);
+	gtk_label_set_text(GTK_LABEL(value), reporter_status());
+	gtk_label_set_ellipsize(GTK_LABEL(value), PANGO_ELLIPSIZE_END);
+	page_row_add(connections_list, row, NULL, NULL);
+}
+
 // settings: the radio's texts and choices in the group STATION, and a row
 // that opens the connections. The connections: the switches in the group
 // CONNECTIONS, and what the radio says of its link to my.sbitx.net
@@ -3806,6 +3979,8 @@ static void fill_settings(void) {
 
 	empty_list(connections_list);
 	fill_with_group(connections_list, CONNECTIONS_GROUP);
+	if (is_on_the_radio())
+		add_reporter_rows();
 	// what the radio says of being reached from afar, and of VoIP: shown,
 	// and selected only to bring it into view
 	for (i = 0; i < known_count; i++) {
@@ -3838,7 +4013,7 @@ static gboolean on_column_click(GtkWidget *widget, GdkEventButton *event, gpoint
 		const char *stop_word;
 		const char *macros = macros_in_use(&macro_word, &stop_word);
 
-		logbook_window_open(GTK_WINDOW(main_window), send_line, value_of, macros, macro_word,
+		logbook_window_open(GTK_WINDOW(main_window), send_from_log, value_of, macros, macro_word,
 			stop_word);
 		return TRUE;
 	}
@@ -4247,12 +4422,13 @@ static void passband(int *low_hz, int *high_hz, int *tuned_hz) {
 		*low_hz = -VOICE_LOW_HZ - bw_voice;
 		*high_hz = -VOICE_LOW_HZ;
 	}
-	// RADE1's and RADE2's passband is fixed, and on the band's sideband,
-	// the lower below 10 MHz, as speech's is; modems/modem_rade.c says why
+	// RADE1's and RADE2's passband is fixed. RADE1's is on the band's
+	// sideband, the lower below 10 MHz, as speech's is, and RADE2's always
+	// on the upper; modems/modem_rade.c says why
 	if (!strcmp(mode, "RADE1") || !strcmp(mode, "RADE2")) {
 		*low_hz = RADE_LOW_HZ;
 		*high_hz = RADE_HIGH_HZ;
-		if (atoi(value_of("FREQ")) < LOWER_SIDEBAND_BELOW_HZ) {
+		if (!strcmp(mode, "RADE1") && atoi(value_of("FREQ")) < LOWER_SIDEBAND_BELOW_HZ) {
 			*low_hz = -RADE_HIGH_HZ;
 			*high_hz = -RADE_LOW_HZ;
 		}
@@ -5001,6 +5177,7 @@ static gboolean lay_out_again(gpointer unused) {
 	if (scale_across < scale)
 		scale = scale_across;
 	load_style();
+	freedv_view_set_scale(scale);
 	place_wheel();
 	for (i = 0; i < PLACED_MAX; i++) {
 		if (placed[i].widget != NULL)
@@ -5195,6 +5372,111 @@ static void create_list(void) {
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(list_scroller), FALSE);
 	gtk_container_add(GTK_CONTAINER(list_scroller), list);
 	put(list_scroller, LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, LIST_HEIGHT);
+	// it stays while the rows over it are made again
+	calling_grid = freedv_view_calling_new();
+	gtk_box_pack_end(GTK_BOX(list), calling_grid, FALSE, FALSE, 0);
+}
+
+/* FreeDV's stations and calling frequencies, freedv_view.c */
+
+// the station is put in CALL, to be logged, and for the macros. The logbook's
+// window has its own copy once it has been opened, and until then takes this
+static void write_call(const char *callsign) {
+	struct known *call = find_known("CALL");
+
+	if (call == NULL)
+		return;
+	snprintf(call->value, CONTROL_VALUE_MAX, "%s", callsign);
+	send_line("CALL", callsign);
+	logbook_window_set_call(callsign);
+}
+
+static void put_in_call(const char *callsign) {
+	write_call(callsign);
+	qso_call_chosen(callsign, dial_hz);
+}
+
+// RADE2 has read a callsign, which is the log's if qso_call.c says so. One that
+// comes while CALL is being typed is let go
+static void log_who_is_heard(const char *callsign) {
+	if (strcmp(value_of("MODE"), "RADE2") || !strcmp(callsign, RADE_NOBODY)
+			|| logbook_window_is_typing_call())
+		return;
+	if (qso_call_heard(callsign, dial_hz))
+		write_call(callsign);
+}
+
+static int dial_now(void) {
+	return dial_hz;
+}
+
+// OFFSET goes to NORM, so that a SPLIT or a RIT for the last station is not left to
+// send on the wrong frequency
+static int go_to_hz(int hz) {
+	struct known *offset = find_known("OFFSET");
+
+	if (is_on("TX") || is_on("VOIP_TX")) {
+		show_status("transmitting: not tuned");
+		return 0;
+	}
+	dial_hz = hz;
+	if (offset != NULL && !is_offset("NORM")) {
+		snprintf(offset->value, CONTROL_VALUE_MAX, "NORM");
+		apply_own(offset);
+	} else
+		send_frequency();
+	focus = ON_FREQUENCY;
+	return 1;
+}
+
+static void go_to_calling(int hz) {
+	char text[TEXT_MAX];
+
+	if (!go_to_hz(hz))
+		return;
+	show_values();
+	snprintf(text, sizeof(text), "FreeDV calling frequency, %.4f MHz", hz / (double)HZ_PER_MHZ);
+	show_status(text);
+}
+
+// a station was tapped. RADE1 below 10 MHz is on the lower sideband here, and
+// everything else on the upper; one on the other would not be heard
+static void tune_to_station(const struct freedv_station *s) {
+	const char *mode = value_of("MODE");
+	const char *sideband = "USB";
+	char text[2 * LINE_MAX_LENGTH];
+
+	if (!go_to_hz(s->hz))
+		return;
+	if (!strcmp(s->mode, "RADEV1"))
+		mode = "RADE1";
+	if (!strcmp(s->mode, "RADEV2"))
+		mode = "RADE2";
+	if (strcmp(value_of("MODE"), mode))
+		set_and_send("MODE", mode);
+	put_in_call(s->callsign);
+	show_values();
+	mode = value_of("MODE");
+	if (!strcmp(mode, "RADE1") && s->hz < LOWER_SIDEBAND_BELOW_HZ)
+		sideband = "LSB";
+	snprintf(text, sizeof(text), "%s  %s", s->callsign, s->grid);
+	if (s->sideband[0] != 0 && strcmp(s->sideband, sideband)) {
+		snprintf(text, sizeof(text), "%s is on %s; %s here is on %s",
+			s->callsign, s->sideband, mode, sideband);
+		show_warning(text);
+		return;
+	}
+	show_status(text);
+}
+
+static void create_stations(void) {
+	static const struct freedv_window window = {
+		tune_to_station, go_to_calling, value_of, dial_now,
+	};
+
+	stations_view = freedv_view_list_new(&window);
+	put(stations_view, GRAPH_LEFT, MIDDLE_TOP + STATUS_HEIGHT, MESSAGES_WIDTH,
+		GRAPH_HEIGHT + FALL_HEIGHT);
 }
 
 static GtkWidget *key_new(const char *text, GCallback pressed, gpointer data) {
@@ -5348,6 +5630,7 @@ static GtkWidget *create_window(void) {
 	create_buttons();
 	create_middle();
 	create_list();
+	create_stations();
 	create_wheel();
 	create_cw_keys();
 	create_jtty_keys();
@@ -5370,6 +5653,16 @@ static GtkWidget *create_window(void) {
 	g_signal_connect(window, "button-press-event", G_CALLBACK(on_middle_button), NULL);
 	g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 	return window;
+}
+
+static void begin_reporter(void) {
+	char *path = g_build_filename(g_get_user_config_dir(), "zbitx", REPORTER_FILE, NULL);
+
+	if (is_on_the_radio())
+		reporter_begin(path, show_reporter, show_status);
+	g_free(path);
+	show_reporter();
+	show_values();
 }
 
 int main(int argc, char **argv) {
@@ -5410,6 +5703,7 @@ int main(int argc, char **argv) {
 	window = create_window();
 	gtk_widget_show_all(window);
 	show_values();
+	begin_reporter();
 
 	g_timeout_add(CLOCK_SHOWN_EVERY_MS, show_clock, NULL);
 	open_knobs();
@@ -5417,5 +5711,6 @@ int main(int argc, char **argv) {
 	try_to_connect();
 	g_timeout_add(SILENCE_LOOKED_AT_EVERY_MS, on_silence_looked_at, NULL);
 	gtk_main();
+	reporter_end();
 	return 0;
 }

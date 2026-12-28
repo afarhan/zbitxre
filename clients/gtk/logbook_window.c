@@ -55,6 +55,10 @@
 // of the buttons, or a macro; there is nothing to cancel. A keyboard
 // plugged into the radio works too: Enter or Escape takes what is typed.
 //
+// A station tapped in FreeDV's list puts its callsign in CALL, and so does one that
+// is heard in RADE2, as qso_call.c has it, but not while CALL is being typed. The
+// other fields are left as they are.
+//
 // "?" searches the logbook for the callsign in CALL, or the beginning of
 // one; an empty CALL lists every station. The author's rule is that the
 // request to the radio always carries what is searched for; it is empty
@@ -1037,6 +1041,21 @@ static void create_window(GtkWindow *main_window) {
 
 int logbook_window_is_open(void) {
 	return window != NULL && gtk_widget_get_visible(window);
+}
+
+int logbook_window_is_typing_call(void) {
+	return logbook_window_is_open() && editing == CALL_FIELD;
+}
+
+// the caller has put this in CALL on the radio, which does not tell the client
+// that did. If CALL is being typed into, this is what is now typed in it
+void logbook_window_set_call(const char *callsign) {
+	if (window == NULL)
+		return;
+	snprintf(fields[CALL_FIELD].value, TEXT_ROOM, "%s", callsign);
+	if (editing == CALL_FIELD)
+		snprintf(typed, sizeof(typed), "%s", callsign);
+	show_fields();
 }
 
 // the window is opened, or brought to the front, and the radio is asked for

@@ -1188,10 +1188,11 @@
     if (mode === "AM") { band.low = -bw; band.high = bw; }
     // VOIP hears the band as speech is heard, on the band's sideband
     if (mode === "VOIP" && Number(values.FREQ || 0) < 10000000) { band.low = -300 - bw; band.high = -300; }
-    // RADE1's and RADE2's passband is fixed, and on the band's sideband, the lower below 10 MHz
+    // RADE1's and RADE2's passband is fixed. RADE1's is on the band's sideband, the lower
+    // below 10 MHz, and RADE2's always on the upper
     if (mode === "RADE1" || mode === "RADE2") {
       band.low = 250; band.high = 2750;
-      if (Number(values.FREQ || 0) < 10000000) { band.low = -2750; band.high = -250; }
+      if (mode === "RADE1" && Number(values.FREQ || 0) < 10000000) { band.low = -2750; band.high = -250; }
     }
     if (mode === "FT8") { band.tuned = Number(values.TX_PITCH || 0); band.low = 50; band.high = 4000; }
     if (mode === "JTTY") { band.tuned = Number(values.JTTY_RX || 0); band.low = 50; band.high = 4000; }

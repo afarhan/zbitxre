@@ -289,11 +289,10 @@ static int apply_freq(struct control *c, const char *value, char *why, int room)
 		tell_the_place(band);
 	}
 	core_request("r1:freq", value);
-	// RADE1, RADE2 and VOIP are on the sideband of the band, which the
+	// RADE1 and VOIP are on the sideband of the band, which the
 	// core chooses when it is asked for the mode: it is asked again when
 	// the frequency has crossed from the one to the other
-	if ((!strcmp(control_get("MODE"), "RADE1") || !strcmp(control_get("MODE"), "RADE2")
-			|| !strcmp(control_get("MODE"), "VOIP"))
+	if ((!strcmp(control_get("MODE"), "RADE1") || !strcmp(control_get("MODE"), "VOIP"))
 			&& was_lower != (atoi(value) < SIDEBAND_CHANGES_AT_HZ))
 		core_request("r1:mode", control_get("MODE"));
 	return 0;

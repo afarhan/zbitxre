@@ -181,7 +181,7 @@ if [ -z "$ZBITXRE_SKIP_SUDO" ]; then
 	say "installing what is needed to build it"
 	sudo apt-get update -q > /dev/null
 	sudo apt-get install -y -q git gcc make pkg-config curl i2c-tools \
-		libasound2-dev libsqlite3-dev libgtk-3-dev > /dev/null \
+		libasound2-dev libsqlite3-dev libgtk-3-dev glib-networking > /dev/null \
 		|| stop "apt could not install what is needed."
 fi
 

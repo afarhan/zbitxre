@@ -11,7 +11,8 @@ anyone who wants to change the software the same way.
 ## What you need
 
 - A Linux computer, with the build tools: `gcc`, `make`, `libasound2-dev`,
-  `libsqlite3-dev`, and `libgtk-3-dev` for the GTK client.
+  `libsqlite3-dev`, and `libgtk-3-dev` and `glib-networking` for the GTK
+  client.
 - **Claude Code**, from [claude.com/claude-code](https://claude.com/claude-code),
   and an account to use it with.
 - The repository:

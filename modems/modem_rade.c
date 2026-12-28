@@ -14,12 +14,14 @@
 //
 // TWO MODES
 //
-// RADE1 is version 1, the one FreeDV has released, which operators use on
-// the air with freedv-gui 2: it is how the radio talks to them. RADE2 is
-// version 2, FreeDV's next, without the pilots of version 1 and narrower.
-// FreeDV says version 2's signal may still change, and asks that it not go
-// on the air until they release it; RADE2 is for the bench and for trying
-// between our own stations until then.
+// RADE1 is version 1, which operators use on the air with freedv-gui 2: it is
+// how the radio talks to them. RADE2 is version 2, without the pilots of
+// version 1 and narrower, which freedv-gui 3.0 has in version 1's place since
+// 22 December 2026. The two do not decode one another. FreeDV asked that
+// version 2 not go on the air until they released it; now they have, as
+// rade_c 2.0.0, and say that its signal will not change any more. The code
+// here is older, of October, but its weights are the same numbers as the
+// release's, and so is what it sends.
 //
 // The author asked first, on 6 October 2026, for version 2 alone: version
 // 1 searches for a signal all the while it hears none, and that search
@@ -77,9 +79,13 @@
 //
 // WHICH SIDEBAND
 //
-// The upper above 10 MHz and the lower below, as for speech, and as
-// FreeDV's operators have it. core_sdr.c chooses when it is asked for the
+// RADE1 is on the upper above 10 MHz and the lower below, as speech is, and
+// as FreeDV's operators have it. core_sdr.c chooses when it is asked for the
 // mode, and radio.c asks again when the frequency crosses 10 MHz.
+//
+// RADE2 is on the upper on every band. It was as RADE1 is until FreeDV 3.0
+// made USB the standard for version 2, on 22 December 2026; a station on the
+// other sideband is not decoded at all. KK4DAS asked for the change.
 //
 // HOW AN OVER BEGINS AND ENDS
 //
@@ -149,6 +155,32 @@
 // its signal to noise ratio and how far off tune it is, "SYNC 12 dB +3
 // Hz". The thread only notes them; wants_tx(), which the thread that owns
 // the controls calls many times a second, puts them in the control.
+//
+// THE CALLSIGNS
+//
+// freedv-gui 3.0 sends the operator's callsign along with the speech of
+// version 2, and shows whose signal it hears. So does RADE2 since 28 December
+// 2026, at KK4DAS's asking: MYCALLSIGN is sent, as it is when an over begins,
+// and RADE_HEARD has the callsign of the station heard. It takes four and a
+// half seconds of a good signal to have it, and longer of a weak one. It stays
+// when the over ends, to be read, and is "--" again when another signal is
+// found, whose it is not being known yet, and when the mode is chosen.
+//
+// A signal that fades and comes back is the same station's. On the first day
+// this was tried on the air a weak one was lost and found again every few
+// seconds, and its callsign went with it each time. So it is kept, unless the
+// sender said that the over had ended, this radio has transmitted since, or
+// nothing was heard for SAME_STATION_S.
+//
+// RADE_HEARD_NOW is the callsign read in the signal that is held now, and is "--"
+// as soon as that is lost. It is for what is reported to others, FreeDV Reporter,
+// where a callsign kept through a fade might be put to another station's signal.
+//
+// With MYCALLSIGN empty none is sent. RADE1 sends none, and RADE_HEARD stays "--"
+// in it; dsp/rade_codec.c says why.
+//
+// The callsigns pass between the thread that owns the controls and the
+// modem's under a lock, which the audio thread never takes.
 
 #include <math.h>
 #include <pthread.h>
@@ -198,6 +230,8 @@
 #define NEW_OVER_AFTER_BLOCKS 30
 #define STATUS_ROOM 32
 #define STATUS_QUIET "--"
+#define NOBODY "--"
+#define SAME_STATION_S 15
 // the receiver's audio as it comes from demod_ssb(), to the codec's measure
 #define HEARD_FULL_SCALE 200000000.0f
 // 16 bits of speech to the speaker's measure. The receiver's own audio,
@@ -299,11 +333,18 @@ static int is_thread_started;
 static atomic_int tx_begin_wanted;
 static atomic_int rx_begin_wanted;
 static atomic_int tx_end_wanted;
+static atomic_int forget_heard_wanted;
 // set by the modem's thread
 static atomic_int is_synced;
 static atomic_int snr_db;
 static atomic_int offset_hz;
 static atomic_int is_tail_made;
+
+// between the modem's thread and the one that owns the controls
+static pthread_mutex_t callsigns_lock = PTHREAD_MUTEX_INITIALIZER;
+static char callsign_sent[RADE_TEXT_ROOM];
+static char callsign_heard[RADE_TEXT_ROOM] = NOBODY;
+static char callsign_now[RADE_TEXT_ROOM] = NOBODY;
 
 // the audio thread's
 static int32_t baseband_output[BLOCK];
@@ -327,8 +368,12 @@ static atomic_int over_blocks;
 // the modem thread's
 static enum over over;
 static struct biquad speech_cut[SPEECH_BIQUADS];
+static int is_next_another;
+static long samples_since_lost;
 // the thread that owns the controls'
 static char status_shown[STATUS_ROOM];
+static char heard_shown[RADE_TEXT_ROOM] = NOBODY;
+static char now_shown[RADE_TEXT_ROOM] = NOBODY;
 
 /* the rings */
 
@@ -455,7 +500,36 @@ static void biquad_clear(struct biquad *b) {
 	b->x1 = b->x2 = b->y1 = b->y2 = 0;
 }
 
+/* the callsigns */
+
+static void note_heard(const char *callsign) {
+	pthread_mutex_lock(&callsigns_lock);
+	snprintf(callsign_heard, sizeof(callsign_heard), "%s", callsign);
+	pthread_mutex_unlock(&callsigns_lock);
+}
+
+static void note_heard_now(const char *callsign) {
+	pthread_mutex_lock(&callsigns_lock);
+	snprintf(callsign_now, sizeof(callsign_now), "%s", callsign);
+	pthread_mutex_unlock(&callsigns_lock);
+}
+
 /* the thread */
+
+// whose signal it is stays known through a fade, and not when another over
+// begins
+static void follow_station(int samples, int was_synced, int synced, int is_end) {
+	if (synced && !was_synced && is_next_another)
+		note_heard(NOBODY);
+	if (synced) {
+		is_next_another = 0;
+		samples_since_lost = 0;
+	} else {
+		samples_since_lost += samples;
+	}
+	if (is_end || samples_since_lost > (long)SAME_STATION_S * RADE_CODEC_MODEM_RATE_HZ)
+		is_next_another = 1;
+}
 
 // what has been heard goes to the codec in the pieces it asks for, and the
 // speech it makes of them is queued for the speaker
@@ -463,6 +537,7 @@ static void receive_heard(struct rade_codec *c) {
 	float signal[RADE_CODEC_MODEM_MOST];
 	float features[RADE_CODEC_FRAMES_MOST * RADE_CODEC_FEATURES];
 	int16_t speech[RADE_CODEC_SPEECH_FRAME];
+	char callsign[RADE_TEXT_ROOM];
 	int was_synced;
 	int is_end;
 	int frames;
@@ -475,7 +550,11 @@ static void receive_heard(struct rade_codec *c) {
 		ring_empty(&heard);
 		rade_codec_rx_begin(c);
 		atomic_store(&is_synced, 0);
+		is_next_another = 1;
+		note_heard_now(NOBODY);
 	}
+	if (atomic_exchange(&forget_heard_wanted, 0))
+		note_heard(NOBODY);
 	for (wanted = rade_codec_rx_wanted(c); (int)ring_count(&heard) >= wanted;
 			wanted = rade_codec_rx_wanted(c)) {
 		for (i = 0; i < wanted; i++)
@@ -490,6 +569,13 @@ static void receive_heard(struct rade_codec *c) {
 		atomic_store(&snr_db, (int)lroundf(rade_codec_rx_snr_db(c)));
 		atomic_store(&offset_hz, (int)lroundf(rade_codec_rx_offset_hz(c)));
 		atomic_store(&is_synced, rade_codec_rx_is_synced(c));
+		follow_station(wanted, was_synced, rade_codec_rx_is_synced(c), is_end);
+		if (rade_codec_rx_callsign(c, callsign)) {
+			note_heard(callsign);
+			note_heard_now(callsign);
+		}
+		if (is_end || !rade_codec_rx_is_synced(c))
+			note_heard_now(NOBODY);
 		// the next signal is another voice, or the same after a silence:
 		// the vocoder begins again
 		if (is_end || (was_synced && !rade_codec_rx_is_synced(c)))
@@ -513,6 +599,9 @@ static void send_said(struct rade_codec *c) {
 		ring_empty(&said);
 		for (i = 0; i < SPEECH_BIQUADS; i++)
 			biquad_clear(&speech_cut[i]);
+		pthread_mutex_lock(&callsigns_lock);
+		rade_codec_tx_set_callsign(c, callsign_sent);
+		pthread_mutex_unlock(&callsigns_lock);
 		rade_codec_tx_begin(c);
 		atomic_store(&tx_end_wanted, 0);
 		atomic_store(&is_tail_made, 0);
@@ -687,6 +776,22 @@ static struct control rade_status = {
 	.value = STATUS_QUIET,
 };
 
+static int apply_heard(struct control *c, const char *value, char *why, int room) {
+	(void)value;
+	snprintf(why, room, "%s is who is heard, and cannot be set", c->name);
+	return -1;
+}
+
+static struct control rade_heard = {
+	.group = "RADE", .name = "RADE_HEARD", .kind = CONTROL_TEXT,
+	.value = NOBODY, .apply = apply_heard,
+};
+
+static struct control rade_heard_now = {
+	.group = "RADE", .name = "RADE_HEARD_NOW", .kind = CONTROL_TEXT,
+	.value = NOBODY, .apply = apply_heard,
+};
+
 // what the terminal is told, by the thread that owns the controls, which
 // calls this many times a second but not while the PTT is held: when an
 // over has been sent, how long it was and
@@ -717,10 +822,35 @@ static void say_what_happened(void) {
 	was_synced = synced;
 }
 
+// MYCALLSIGN to the modem's thread, and who it has heard from it
+static void pass_callsigns(void) {
+	char heard_now[RADE_TEXT_ROOM];
+	char now[RADE_TEXT_ROOM];
+
+	pthread_mutex_lock(&callsigns_lock);
+	snprintf(callsign_sent, sizeof(callsign_sent), "%s", control_get("MYCALLSIGN"));
+	snprintf(heard_now, sizeof(heard_now), "%s", callsign_heard);
+	snprintf(now, sizeof(now), "%s", callsign_now);
+	pthread_mutex_unlock(&callsigns_lock);
+	if (strcmp(now, now_shown)) {
+		snprintf(now_shown, sizeof(now_shown), "%s", now);
+		control_update("RADE_HEARD_NOW", now);
+	}
+	if (!strcmp(heard_now, heard_shown))
+		return;
+	snprintf(heard_shown, sizeof(heard_shown), "%s", heard_now);
+	control_update("RADE_HEARD", heard_now);
+	if (strcmp(heard_now, NOBODY)) {
+		printf("%s: heard %s\n", version()->said_as, heard_now);
+		fflush(stdout);
+	}
+}
+
 static void show_status(void) {
 	char status[STATUS_ROOM];
 
 	say_what_happened();
+	pass_callsigns();
 
 	if (atomic_load(&is_synced))
 		snprintf(status, sizeof(status), "SYNC %d dB %+d Hz", atomic_load(&snr_db),
@@ -753,6 +883,7 @@ static void rade_begin(int which) {
 	atomic_store(&is_synced, 0);
 	atomic_store(&rx_begin_wanted, 1);
 	atomic_store(&tx_end_wanted, 0);
+	atomic_store(&forget_heard_wanted, 1);
 }
 
 static void rade1_select(void) {
@@ -781,6 +912,8 @@ static void rade_start_shared(void) {
 		return;
 	is_made = 1;
 	control_register(&rade_status);
+	control_register(&rade_heard);
+	control_register(&rade_heard_now);
 	control_register(&squelch_control);
 	atomic_store(&is_squelched, !strcmp(squelch_control.value, "ON"));
 	rate_filter_make(&speech_up, SPEECH_STEP, SPEECH_CUTOFF_HZ, SPEECH_STEP);

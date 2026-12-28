@@ -157,12 +157,85 @@ is set from the network, or from SET on the panel.
 
 RADE is FreeDV's digital voice made with machine learning: speech that
 sounds natural down to a low signal to noise ratio. RADE1 is the first
-version, RADE2 the second; both ends of a contact must use the same one.
+version, RADE2 the second; both ends of a contact must use the same one, and
+the one does not decode the other. Stations with FreeDV 3.0 use RADE2, and
+those with FreeDV 2 use RADE1.
+
+RADE2 is on the upper sideband on every band, as FreeDV asks. RADE1 is on the
+upper from 10 MHz and on the lower below, as speech is.
 
 You talk as in USB, with the PTT or **TX** and **RX**, and **MIC** on the
 bottom row. The list has **SQUELCH**: ON keeps the speaker silent while no
 RADE signal is heard; OFF lets the plain sideband through, which helps when
 tuning a station in by ear.
+
+While a signal is held the GTK client says above the spectrum how strong it is
+and how far off tune, "RADE2: 12 dB -21 Hz". In RADE2, to centre the station,
+tune up if the figure is plus and down if it is minus, by so many Hz; up to
+some 80 Hz off it is held anyway. A warning, or for ten seconds any other
+message, has the line first.
+
+In RADE2 your callsign goes out with your voice, as it does from FreeDV 3.0:
+set **MYCALLSIGN** in SET. The callsign of the station you hear is written
+above the spectrum in the GTK client, "RADE2 heard: W1AW" and the same figures, about five seconds
+into the over, and later if the signal is weak. It stays while the signal
+fades and comes back. With MYCALLSIGN empty nothing
+is sent. RADE1 has no callsigns here.
+
+### FreeDV Reporter
+
+![RADE2 with FreeDV's stations and calling frequencies; the stations are made up](images/window-freedv.png)
+
+[qso.freedv.org](https://qso.freedv.org) lists the stations that are on the
+air with FreeDV. To be on it, turn **FREEDV_REPORTER** ON in SET, CONNECTIONS,
+on the radio's own screen. It is OFF until you do, and stays as you leave it.
+
+**The list is public.** While the radio is in RADE1 or RADE2 it shows your
+callsign, your grid as you typed it in MYGRID, your frequency, when you
+transmit, and in RADE2 whom you hear and how strongly. Six characters of a
+grid place you within a few miles; type four in MYGRID if that is too close.
+
+You are on the list a few seconds after choosing RADE1 or RADE2, and off it when
+you leave them, close the GTK client, or turn the switch OFF. **FREEDV_STATUS**,
+under the switch, says ON THE LIST when you are, and otherwise why not. If the
+FreeDV program is reporting for you on another computer, use one or the other.
+
+While it is ON, the stations on the list are at the left of the screen in RADE1
+and RADE2, with the graph and the waterfall smaller beside them. Those on your
+band come first, by frequency. Under each callsign is what the station is doing:
+
+- **transmits**, on red;
+- **hears W1AW +7 dB**: whom it hears, and how strongly. If it is you it hears,
+  that is in yellow, and stays for a minute;
+- otherwise its grid.
+
+**Tap a station to tune to it.** The radio goes to its frequency, in RADE1 or
+RADE2 as it is, and puts its callsign in CALL for the logbook. The status line
+warns you if it is on the sideband the radio does not use. Nothing is tuned while
+you transmit. If a station asks you to come to its frequency, the status line says
+so, and you decide.
+
+### FreeDV's calling frequencies
+
+In RADE1 and RADE2 the buttons under SQUELCH, at the right, each go straight to
+FreeDV's calling frequency on a band, and leave the mode as it is. They are there
+whether FREEDV_REPORTER is ON or not. The one you are on is lit. Some bands have
+more than one: press again for the next, as from 14.236 to 14.240.
+
+| Band | RADE2 (USB) |
+|---|---|
+| 80M | 3.800, 3.622, 3.640, 3.690, 3.694 |
+| 60M | 5.4035 |
+| 40M | 7.174, 7.194 |
+| 20M | 14.236, 14.240 |
+| 17M | 18.118 |
+| 15M | 21.313 |
+| 12M | 24.933 |
+| 10M | 28.330, 28.720 |
+
+In RADE1 those below 10 MHz are 3 kHz higher, since it is on the lower sideband
+there. **Check that your licence allows the one you use.** In the United States
+7.174, for one, reaches below 7.175 and is not for a General; 7.194 is.
 
 ## VOIP
 
@@ -203,6 +276,15 @@ sent you: a serial number, a grid or a name) and **NR** (what you sent).
 **SAVE** writes the entry, with the mode, the frequency and the radio's
 time. **WIPE** clears the fields. **?** looks up CALL in the logbook, to see
 whether you have worked them before.
+
+**In RADE2 the GTK client fills in CALL** with the callsign it hears. Before a
+contact it follows whoever is heard. The first station heard after you transmit
+is taken to be the one answering you, and stays in CALL until you SAVE or WIPE, or
+hear somebody on another frequency. A callsign you type is never replaced, and
+nor is CALL once you have filled in a report. Look at CALL before you
+SAVE: if another station was heard first after your over, it is that one's. A
+station still talking after you saved its entry is not put in again. SENT and RECV
+are yours to fill in.
 
 FT8 logs its contacts by itself.
 
@@ -258,7 +340,10 @@ CONNECTIONS is what the radio has to do with the world outside it:
 - **BLUETOOTH**: ON plays the radio's sound into a paired Bluetooth
   earphone or speaker;
 - **CAT**: ON lets other programs on your network set the frequency and
-  mode and key the radio, through Hamlib's NET rigctl.
+  mode and key the radio, through Hamlib's NET rigctl;
+- **FREEDV_REPORTER**: ON puts you on the public list at qso.freedv.org while
+  you are in RADE1 or RADE2 (see FreeDV Reporter, above). It and
+  **FREEDV_STATUS** are only on the radio's own screen.
 
 Under the switches are what the radio has to say of each, which can be read
 but not changed: **REMOTE_STATUS** (ONLINE and the radio's name when all is
