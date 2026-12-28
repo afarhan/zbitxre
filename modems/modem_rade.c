@@ -164,8 +164,15 @@
 // and RADE_HEARD has the callsign of the station heard. It takes four and a
 // half seconds of a good signal to have it, and longer of a weak one. It stays
 // when the over ends, to be read, and is "--" again when another signal is
-// found, whose it is not being known yet, and when the mode is chosen. With
-// MYCALLSIGN empty none is sent. RADE1 sends none, and RADE_HEARD stays "--"
+// found, whose it is not being known yet, and when the mode is chosen.
+//
+// A signal that fades and comes back is the same station's. On the first day
+// this was tried on the air a weak one was lost and found again every few
+// seconds, and its callsign went with it each time. So it is kept, unless the
+// sender said that the over had ended, this radio has transmitted since, or
+// nothing was heard for SAME_STATION_S.
+//
+// With MYCALLSIGN empty none is sent. RADE1 sends none, and RADE_HEARD stays "--"
 // in it; dsp/rade_codec.c says why.
 //
 // The callsigns pass between the thread that owns the controls and the
@@ -220,6 +227,7 @@
 #define STATUS_ROOM 32
 #define STATUS_QUIET "--"
 #define NOBODY "--"
+#define SAME_STATION_S 15
 // the receiver's audio as it comes from demod_ssb(), to the codec's measure
 #define HEARD_FULL_SCALE 200000000.0f
 // 16 bits of speech to the speaker's measure. The receiver's own audio,
@@ -355,6 +363,8 @@ static atomic_int over_blocks;
 // the modem thread's
 static enum over over;
 static struct biquad speech_cut[SPEECH_BIQUADS];
+static int is_next_another;
+static long samples_since_lost;
 // the thread that owns the controls'
 static char status_shown[STATUS_ROOM];
 static char heard_shown[RADE_TEXT_ROOM] = NOBODY;
@@ -494,6 +504,21 @@ static void note_heard(const char *callsign) {
 
 /* the thread */
 
+// whose signal it is stays known through a fade, and not when another over
+// begins
+static void follow_station(int samples, int was_synced, int synced, int is_end) {
+	if (synced && !was_synced && is_next_another)
+		note_heard(NOBODY);
+	if (synced) {
+		is_next_another = 0;
+		samples_since_lost = 0;
+	} else {
+		samples_since_lost += samples;
+	}
+	if (is_end || samples_since_lost > (long)SAME_STATION_S * RADE_CODEC_MODEM_RATE_HZ)
+		is_next_another = 1;
+}
+
 // what has been heard goes to the codec in the pieces it asks for, and the
 // speech it makes of them is queued for the speaker
 static void receive_heard(struct rade_codec *c) {
@@ -513,6 +538,7 @@ static void receive_heard(struct rade_codec *c) {
 		ring_empty(&heard);
 		rade_codec_rx_begin(c);
 		atomic_store(&is_synced, 0);
+		is_next_another = 1;
 	}
 	if (atomic_exchange(&forget_heard_wanted, 0))
 		note_heard(NOBODY);
@@ -530,8 +556,7 @@ static void receive_heard(struct rade_codec *c) {
 		atomic_store(&snr_db, (int)lroundf(rade_codec_rx_snr_db(c)));
 		atomic_store(&offset_hz, (int)lroundf(rade_codec_rx_offset_hz(c)));
 		atomic_store(&is_synced, rade_codec_rx_is_synced(c));
-		if (!was_synced && rade_codec_rx_is_synced(c))
-			note_heard(NOBODY);
+		follow_station(wanted, was_synced, rade_codec_rx_is_synced(c), is_end);
 		if (rade_codec_rx_callsign(c, callsign))
 			note_heard(callsign);
 		// the next signal is another voice, or the same after a silence:
@@ -788,6 +813,10 @@ static void pass_callsigns(void) {
 		return;
 	snprintf(heard_shown, sizeof(heard_shown), "%s", heard_now);
 	control_update("RADE_HEARD", heard_now);
+	if (strcmp(heard_now, NOBODY)) {
+		printf("%s: heard %s\n", version()->said_as, heard_now);
+		fflush(stdout);
+	}
 }
 
 static void show_status(void) {

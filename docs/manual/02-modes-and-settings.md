@@ -172,7 +172,8 @@ tuning a station in by ear.
 In RADE2 your callsign goes out with your voice, as it does from FreeDV 3.0:
 set **MYCALLSIGN** in SET. The callsign of the station you hear is written
 above the spectrum in the GTK client, "RADE2 heard: W1AW", about five seconds
-into the over, and later if the signal is weak. With MYCALLSIGN empty nothing
+into the over, and later if the signal is weak. It stays while the signal
+fades and comes back. With MYCALLSIGN empty nothing
 is sent. RADE1 has no callsigns here.
 
 ## VOIP

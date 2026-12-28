@@ -118,7 +118,7 @@ TX and RX buttons, as in the voice modes.
 |---|---|---|---|---|
 | **SQUELCH** | OFF / ON | ON | Yes | ON: the speaker is silent while no RADE signal is being received. OFF: the plain SSB audio is heard while there is no signal, which can help when tuning a station in by ear. A station can still be found with it ON. |
 | **RADE_STATUS** | text | -- | Yes (see note) | What the decoder says: "--" with no signal, and with one its signal to noise ratio and how far off tune it is, such as "SYNC 12 dB +3 Hz". Neither the front panel nor the GTK client lists it, since it is a text. |
-| **RADE_HEARD** | text | -- | No | The callsign of the station heard in RADE2, which FreeDV 3.0 and this radio send along with the speech. "--" until it is known; it stays when the over ends, and is "--" again when another signal is found or the mode is chosen. It cannot be set. The GTK client shows it above the spectrum. |
+| **RADE_HEARD** | text | -- | No | The callsign of the station heard in RADE2, which FreeDV 3.0 and this radio send along with the speech. "--" until it is known; it stays through a fade and when the over ends, and is "--" again when another signal is found or the mode is chosen. It cannot be set. The GTK client shows it above the spectrum. |
 
 Note: **RADE_STATUS** is not among the controls that settings.c leaves out,
 so it is written to the settings file with the rest, though it is a report
