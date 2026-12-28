@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "freedv_stations.h"
 #include "reporter.h"
 #include "reporter_link.h"
 
@@ -40,6 +41,7 @@ static int unmasked;
 static char http_answer[TEXT_ROOM];
 static char heard[TEXT_ROOM];
 static int changes;
+static char asked[256];
 
 static void expect(int ok, const char *what) {
 	if (ok) {
@@ -53,6 +55,14 @@ static void expect(int ok, const char *what) {
 
 static void note_change(void) {
 	changes++;
+}
+
+static void note_asked(const char *text) {
+	g_strlcpy(asked, text, sizeof(asked));
+}
+
+static int others(void) {
+	return freedv_stations_list(NULL, 0, 0, "");
 }
 
 static void send_bytes(const void *bytes, gsize count) {
@@ -265,17 +275,22 @@ static void test_when(void) {
 static void test_reports(void) {
 	printf(" what is reported\n");
 	expect(comes("GET /socket.io/?EIO=4&transport=websocket HTTP/1.1"), "it asks for a WebSocket");
-	expect(comes("|40{\"role\":\"report_wo\",\"callsign\":\"N0CALL\",\"grid_square\":\"FN31PR\","
+	expect(comes("|40{\"role\":\"report\",\"callsign\":\"N0CALL\",\"grid_square\":\"FN31PR\","
 		"\"version\":\"zbitxre\",\"rx_only\":false,\"os\":\"linux\",\"protocol_version\":2}"),
 		"it says who it is");
 	send("40{\"sid\":\"y\"}");
 	pass(A_MOMENT_US);
 	expect(strstr(heard, "|42") == NULL, "nothing is reported before the server is ready");
+	// the list comes before the server says it is ready
+	send("42[\"bulk_update\",[[\"new_connection\",{\"sid\":\"a\",\"callsign\":\"W1AW\"}],"
+		"[\"freq_change\",{\"sid\":\"a\",\"freq\":7174000}]]]");
 	// a message in two pieces, with a ping between them
 	send_frame(0x01, "42[\"connection_");
 	send_frame(0x89, "hello");
 	send_frame(0x80, "successful\"]");
 	expect(says("ON THE LIST as N0CALL, FN31PR"), "the status says so when it is on the list");
+	expect(others() == 1 && reporter_is_listed(), "and who else is on it is known");
+	send("42[\"qsy_request\",{\"callsign\":\"W1AW\",\"frequency\":7194000,\"message\":\"\"}]");
 	expect(comes("|pong hello"), "a ping of the WebSocket's is answered");
 	expect(comes("|42[\"freq_change\",{\"freq\":14236000,\"sideband\":\"USB\"}]"),
 		"the frequency and the sideband");
@@ -318,7 +333,9 @@ static void test_reports(void) {
 
 static void test_leaving(void) {
 	printf(" off the list\n");
+	expect(!strcmp(asked, "W1AW asks you to come to 7.1940 MHz"), "being asked to move is said");
 	reporter_took("MODE", "USB");
+	expect(others() == 0 && !reporter_is_listed(), "the others are forgotten on leaving RADE");
 	expect(goes() && says("waits for"), "on leaving RADE the link is ended");
 	calls = 0;
 	heard[0] = 0;
@@ -413,7 +430,7 @@ int main(void) {
 	text = g_strdup_printf("[reporter]\nserver=%s\n", address);
 	g_file_set_contents(settings, text, -1, NULL);
 	g_free(text);
-	reporter_begin(settings, note_change);
+	reporter_begin(settings, note_change, note_asked);
 
 	printf("test_reporter\n");
 	test_when();

@@ -192,6 +192,43 @@ you leave them, close the GTK client, or turn the switch OFF. **FREEDV_STATUS**,
 under the switch, says ON THE LIST when you are, and otherwise why not. If the
 FreeDV program is reporting for you on another computer, use one or the other.
 
+While it is ON, the stations on the list are at the left of the screen in RADE1
+and RADE2, with the graph and the waterfall smaller beside them. Those on your
+band come first, by frequency. Under each callsign is what the station is doing:
+
+- **transmits**, on red;
+- **hears W1AW +7 dB**: whom it hears, and how strongly. If it is you it hears,
+  that is in yellow, and stays for a minute;
+- otherwise its grid.
+
+**Tap a station to tune to it.** The radio goes to its frequency, in RADE1 or
+RADE2 as it is, and puts its callsign in CALL for the logbook. The status line
+warns you if it is on the sideband the radio does not use. Nothing is tuned while
+you transmit. If a station asks you to come to its frequency, the status line says
+so, and you decide.
+
+### FreeDV's calling frequencies
+
+In RADE1 and RADE2 the buttons under SQUELCH, at the right, each go straight to
+FreeDV's calling frequency on a band, and leave the mode as it is. They are there
+whether FREEDV_REPORTER is ON or not. The one you are on is lit. Some bands have
+more than one: press again for the next, as from 14.236 to 14.240.
+
+| Band | RADE2 (USB) |
+|---|---|
+| 80M | 3.800, 3.622, 3.640, 3.690, 3.694 |
+| 60M | 5.4035 |
+| 40M | 7.174, 7.194 |
+| 20M | 14.236, 14.240 |
+| 17M | 18.118 |
+| 15M | 21.313 |
+| 12M | 24.933 |
+| 10M | 28.330, 28.720 |
+
+In RADE1 those below 10 MHz are 3 kHz higher, since it is on the lower sideband
+there. **Check that your licence allows the one you use.** In the United States
+7.174, for one, reaches below 7.175 and is not for a General; 7.194 is.
+
 ## VOIP
 
 ![VOIP: the switch VOIP and BREAK_IN in the list](images/window-voip.png)

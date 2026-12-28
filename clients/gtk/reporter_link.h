@@ -10,8 +10,10 @@ enum reporter_link_state {
 };
 
 typedef void (*reporter_link_fn)(enum reporter_link_state state, const char *said);
+typedef void (*reporter_event_fn)(const char *json);
 
-void reporter_link_start(const char *server, const char *who, reporter_link_fn take_state);
+void reporter_link_start(const char *server, const char *who, reporter_link_fn take_state,
+	reporter_event_fn take_event);
 void reporter_link_stop(void);
 int reporter_link_send(const char *event, const char *json);
 enum reporter_link_state reporter_link_state(void);

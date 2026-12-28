@@ -22,8 +22,11 @@
 // Before the callsign is known, and in RADE1, which has none, the report has an
 // empty one, as FreeDV's does.
 //
-// The role is report_wo: the server's for a program that reports and does not
-// show the list, which it is then not sent.
+// The role is report, the server's for a program that reports and is told of the
+// others, who go to freedv_stations.c for the list on the screen. They are
+// forgotten when the link is, since the server tells all of them again. One of them
+// may ask this station to come to its frequency; that is said on the screen, and
+// nothing is done of itself.
 //
 // The switch is the window's and not the radio's, as the login at QRZ.com is, and
 // is OFF until it is turned on. It is kept in ~/.config/zbitx/freedv.ini:
@@ -38,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "freedv_stations.h"
 #include "reporter.h"
 #include "reporter_link.h"
 
@@ -66,6 +70,7 @@
 static char *file_path;
 static char *server;
 static void (*changed)(void);
+static void (*asked)(const char *said);
 static int is_on;
 static char status[STATUS_ROOM] = "OFF";
 
@@ -150,6 +155,7 @@ static void take_link_state(enum reporter_link_state state, const char *said) {
 		return;
 	stop_timer(&heard_timer);
 	if (state != REPORTER_LINK_ON) {
+		freedv_stations_clear();
 		set_status(said);
 		return;
 	}
@@ -158,6 +164,14 @@ static void take_link_state(enum reporter_link_state state, const char *said) {
 	heard_timer = g_timeout_add(HEARD_EVERY_MS, report_heard, NULL);
 	g_snprintf(text, sizeof(text), "ON THE LIST as %s, %s", callsign, grid);
 	set_status(text);
+}
+
+static void take_event(const char *json) {
+	char text[STATUS_ROOM];
+
+	if (asked != NULL && freedv_stations_asked_to_move(json, text, sizeof(text)))
+		asked(text);
+	freedv_stations_take(json);
 }
 
 /* on the list, and off it */
@@ -170,10 +184,11 @@ static void leave_list(void) {
 		return;
 	g_clear_pointer(&reported_as, g_free);
 	reporter_link_stop();
+	freedv_stations_clear();
 }
 
 static char *who_this_is(void) {
-	return g_strdup_printf("{\"role\":\"report_wo\",\"callsign\":\"%s\",\"grid_square\":\"%s\","
+	return g_strdup_printf("{\"role\":\"report\",\"callsign\":\"%s\",\"grid_square\":\"%s\","
 		"\"version\":\"zbitxre\",\"rx_only\":false,\"os\":\"linux\",\"protocol_version\":%d}",
 		callsign, grid, PROTOCOL_VERSION);
 }
@@ -182,7 +197,7 @@ static gboolean on_mode_settled(gpointer unused) {
 	(void)unused;
 	mode_timer = 0;
 	reported_as = who_this_is();
-	reporter_link_start(server, reported_as, take_link_state);
+	reporter_link_start(server, reported_as, take_link_state, take_event);
 	return G_SOURCE_REMOVE;
 }
 
@@ -339,11 +354,16 @@ int reporter_is_on(void) {
 	return is_on;
 }
 
+int reporter_is_listed(void) {
+	return reported_as != NULL && reporter_link_state() == REPORTER_LINK_ON;
+}
+
 const char *reporter_status(void) {
 	return status;
 }
 
-void reporter_begin(const char *path, void (*tell_changed)(void)) {
+void reporter_begin(const char *path, void (*tell_changed)(void),
+		void (*tell_asked)(const char *said)) {
 	GKeyFile *file = g_key_file_new();
 
 	file_path = g_strdup(path);
@@ -358,9 +378,11 @@ void reporter_begin(const char *path, void (*tell_changed)(void)) {
 	}
 	look_again();
 	changed = tell_changed;
+	asked = tell_asked;
 }
 
 void reporter_end(void) {
 	changed = NULL;
+	asked = NULL;
 	leave_list();
 }

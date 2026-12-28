@@ -277,7 +277,11 @@
 // The window running on the radio's own screen can put the station on FreeDV
 // Reporter in RADE1 and RADE2, reporter.c. FREEDV_REPORTER in CONNECTIONS is its
 // switch, and FREEDV_STATUS under it is what has come of it. A window on
-// another computer has neither, so that a station is never reported twice.
+// another computer has neither, so that a station is never reported twice. While
+// it is ON the others on the site are listed in RADE1 and RADE2 as FT8's messages
+// are, with the graph and the waterfall in the right half, freedv_view.c; a tap on
+// one tunes to it. Under the list of controls are the buttons to FreeDV's calling
+// frequencies, whether it is ON or not.
 //
 // A control has its name over its value, in cyan, in the middle of its
 // tile with a little room above it: the author found the names too small
@@ -507,6 +511,7 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "freedv_view.h"
 #include "reporter.h"
 #include "sha256.h"
 
@@ -873,6 +878,8 @@ static GtkWidget *list;
 static GtkWidget *list_scroller;
 static GtkWidget *messages;
 static GtkWidget *messages_scroller;
+static GtkWidget *stations_view;
+static GtkWidget *calling_grid;
 static GtkWidget *bins_scroller;
 static GtkWidget *bin_rows[JTTY_BINS];
 static GtkWidget *bin_hz_labels[JTTY_BINS];
@@ -1479,10 +1486,38 @@ static void show_meter(void) {
 
 static void put_again(GtkWidget *widget, int x, int y, int width, int height);
 
+static int is_rade(void) {
+	return !strcmp(mode_group(), "RADE");
+}
+
+static int are_stations_shown(void) {
+	return is_rade() && reporter_is_on();
+}
+
+// where the graph and the waterfall are
+enum graph_place {
+	GRAPH_NOWHERE,
+	GRAPH_WHOLE,
+	GRAPH_BESIDE_MESSAGES,
+	GRAPH_BESIDE_STATIONS,
+};
+
+static enum graph_place graph_place_now(void) {
+	if (is_jtty())
+		return GRAPH_NOWHERE;
+	if (!strcmp(mode_group(), MESSAGES_GROUP))
+		return GRAPH_BESIDE_MESSAGES;
+	if (are_stations_shown())
+		return GRAPH_BESIDE_STATIONS;
+	return GRAPH_WHOLE;
+}
+
 // in FT8 the list of messages has the left half of where the graph and the
 // waterfall are, and they have the right half, down to the foot of the
 // window as the list is; in JTTY the list of the bins has it all, and they
-// are not shown; in the other modes they have it all.
+// are not shown; in RADE1 and RADE2 the list of FreeDV's stations, if there is
+// one, has the left half as FT8's has, down to the bottom row; in the other modes
+// they have it all.
 //
 // They are placed only while they are shown. GTK does not give a hidden
 // widget the new size it is asked for, and shows it again at the old one:
@@ -1490,22 +1525,22 @@ static void put_again(GtkWidget *widget, int x, int y, int width, int height);
 // half as wide and down to the foot of the window, as in FT8, and covered
 // 2TONE's RX, leaving no way to stop transmitting from the window
 static void place_graph(void) {
-	static int was_beside_messages = -1;
-	static int was_shown = -1;
-	int is_beside_messages = !strcmp(mode_group(), MESSAGES_GROUP);
-	int is_shown = !is_jtty();
+	static enum graph_place was_at = GRAPH_NOWHERE;
+	enum graph_place at = graph_place_now();
 
-	gtk_widget_set_visible(spectrum_area, is_shown);
+	gtk_widget_set_visible(spectrum_area, at != GRAPH_NOWHERE);
 
-	if (is_beside_messages == was_beside_messages && is_shown == was_shown)
+	if (at == was_at)
 		return;
-	was_shown = is_shown;
-	if (!is_shown)
+	was_at = at;
+	if (at == GRAPH_NOWHERE)
 		return;
-	was_beside_messages = is_beside_messages;
-	if (is_beside_messages)
+	if (at == GRAPH_BESIDE_MESSAGES)
 		put_again(spectrum_area, GRAPH_LEFT + MESSAGES_WIDTH, MIDDLE_TOP + STATUS_HEIGHT,
 			GRAPH_WIDTH - MESSAGES_WIDTH, PANEL_HEIGHT - MIDDLE_TOP - STATUS_HEIGHT);
+	else if (at == GRAPH_BESIDE_STATIONS)
+		put_again(spectrum_area, GRAPH_LEFT + MESSAGES_WIDTH, MIDDLE_TOP + STATUS_HEIGHT,
+			GRAPH_WIDTH - MESSAGES_WIDTH, GRAPH_HEIGHT + FALL_HEIGHT);
 	else
 		put_again(spectrum_area, GRAPH_LEFT, MIDDLE_TOP + STATUS_HEIGHT, GRAPH_WIDTH,
 			GRAPH_HEIGHT + FALL_HEIGHT);
@@ -1608,6 +1643,9 @@ static void show_values(void) {
 	place_graph();
 	gtk_widget_queue_draw(wheel_area);
 	gtk_widget_set_visible(messages_scroller, !strcmp(mode_group(), MESSAGES_GROUP));
+	gtk_widget_set_visible(stations_view, are_stations_shown());
+	gtk_widget_set_visible(calling_grid, is_rade());
+	freedv_view_radio_changed();
 	gtk_widget_set_visible(bins_scroller, is_jtty());
 	show_bins();
 	gtk_widget_queue_draw(spectrum_area);
@@ -3816,6 +3854,7 @@ static void act_on_reporter_row(gpointer unused) {
 
 	(void)unused;
 	fill_settings();
+	show_values();
 	if (reporter_is_on())
 		show_status("your callsign, grid and frequency are now public, at qso.freedv.org");
 	else
@@ -3825,6 +3864,7 @@ static void act_on_reporter_row(gpointer unused) {
 }
 
 static void show_reporter(void) {
+	freedv_view_say(reporter_status(), reporter_is_listed());
 	if (is_page_shown(PAGE_CONNECTIONS))
 		fill_settings();
 }
@@ -5070,6 +5110,7 @@ static gboolean lay_out_again(gpointer unused) {
 	if (scale_across < scale)
 		scale = scale_across;
 	load_style();
+	freedv_view_set_scale(scale);
 	place_wheel();
 	for (i = 0; i < PLACED_MAX; i++) {
 		if (placed[i].widget != NULL)
@@ -5264,6 +5305,96 @@ static void create_list(void) {
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(list_scroller), FALSE);
 	gtk_container_add(GTK_CONTAINER(list_scroller), list);
 	put(list_scroller, LIST_LEFT, MIDDLE_TOP, LIST_WIDTH, LIST_HEIGHT);
+	// it stays while the rows over it are made again
+	calling_grid = freedv_view_calling_new();
+	gtk_box_pack_end(GTK_BOX(list), calling_grid, FALSE, FALSE, 0);
+}
+
+/* FreeDV's stations and calling frequencies, freedv_view.c */
+
+// the station is put in CALL, to be logged, and for the macros. The logbook's
+// window has its own copy once it has been opened, and until then takes this
+static void put_in_call(const char *callsign) {
+	struct known *call = find_known("CALL");
+
+	if (call == NULL)
+		return;
+	snprintf(call->value, CONTROL_VALUE_MAX, "%s", callsign);
+	send_line("CALL", callsign);
+	logbook_window_set_call(callsign);
+}
+
+static int dial_now(void) {
+	return dial_hz;
+}
+
+// OFFSET goes to NORM, so that a SPLIT or a RIT for the last station is not left to
+// send on the wrong frequency
+static int go_to_hz(int hz) {
+	struct known *offset = find_known("OFFSET");
+
+	if (is_on("TX") || is_on("VOIP_TX")) {
+		show_status("transmitting: not tuned");
+		return 0;
+	}
+	dial_hz = hz;
+	if (offset != NULL && !is_offset("NORM")) {
+		snprintf(offset->value, CONTROL_VALUE_MAX, "NORM");
+		apply_own(offset);
+	} else
+		send_frequency();
+	focus = ON_FREQUENCY;
+	return 1;
+}
+
+static void go_to_calling(int hz) {
+	char text[TEXT_MAX];
+
+	if (!go_to_hz(hz))
+		return;
+	show_values();
+	snprintf(text, sizeof(text), "FreeDV calling frequency, %.4f MHz", hz / (double)HZ_PER_MHZ);
+	show_status(text);
+}
+
+// a station was tapped. RADE1 below 10 MHz is on the lower sideband here, and
+// everything else on the upper; one on the other would not be heard
+static void tune_to_station(const struct freedv_station *s) {
+	const char *mode = value_of("MODE");
+	const char *sideband = "USB";
+	char text[2 * LINE_MAX_LENGTH];
+
+	if (!go_to_hz(s->hz))
+		return;
+	if (!strcmp(s->mode, "RADEV1"))
+		mode = "RADE1";
+	if (!strcmp(s->mode, "RADEV2"))
+		mode = "RADE2";
+	if (strcmp(value_of("MODE"), mode))
+		set_and_send("MODE", mode);
+	put_in_call(s->callsign);
+	show_values();
+	mode = value_of("MODE");
+	if (!strcmp(mode, "RADE1") && s->hz < LOWER_SIDEBAND_BELOW_HZ)
+		sideband = "LSB";
+	snprintf(text, sizeof(text), "%s  %s", s->callsign, s->grid);
+	if (s->sideband[0] != 0 && strcmp(s->sideband, sideband)) {
+		snprintf(text, sizeof(text), "%s is on %s; %s here is on %s",
+			s->callsign, s->sideband, mode, sideband);
+		show_warning(text);
+		return;
+	}
+	show_status(text);
+}
+
+static void create_stations(void) {
+	static const struct freedv_window window = {
+		tune_to_station, go_to_calling, value_of, dial_now,
+	};
+
+	stations_view = freedv_view_list_new(&window);
+	put(stations_view, GRAPH_LEFT, MIDDLE_TOP + STATUS_HEIGHT, MESSAGES_WIDTH,
+		GRAPH_HEIGHT + FALL_HEIGHT);
 }
 
 static GtkWidget *key_new(const char *text, GCallback pressed, gpointer data) {
@@ -5417,6 +5548,7 @@ static GtkWidget *create_window(void) {
 	create_buttons();
 	create_middle();
 	create_list();
+	create_stations();
 	create_wheel();
 	create_cw_keys();
 	create_jtty_keys();
@@ -5445,8 +5577,10 @@ static void begin_reporter(void) {
 	char *path = g_build_filename(g_get_user_config_dir(), "zbitx", REPORTER_FILE, NULL);
 
 	if (is_on_the_radio())
-		reporter_begin(path, show_reporter);
+		reporter_begin(path, show_reporter, show_status);
 	g_free(path);
+	show_reporter();
+	show_values();
 }
 
 int main(int argc, char **argv) {

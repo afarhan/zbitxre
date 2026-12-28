@@ -97,7 +97,7 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 # these are the window's, and need GLib. A radio without GLib's headers has no
 # window to build, and goes without them
 GLIB_TESTS := $(shell pkg-config --exists gio-2.0 2>/dev/null && echo \
-	$(BUILD)/test_reporter)
+	$(BUILD)/test_reporter $(BUILD)/test_freedv_stations)
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -360,20 +360,22 @@ $(BUILD)/test_audio: tests/test_audio.c hw/audio.c $(HW_HEADERS) | $(BUILD)
 # from the rest because the radio has no need of it
 gui: $(GUI)
 
+# the station on FreeDV Reporter
+REPORTER_PARTS = clients/gtk/reporter.c clients/gtk/reporter_link.c clients/gtk/freedv_stations.c
+REPORTER_HEADERS = $(REPORTER_PARTS:.c=.h)
+FREEDV_VIEW_PARTS = clients/gtk/freedv_view.c clients/gtk/freedv_calling.c
+
 # the window reads the sbitx's two knobs itself, with its own knob reader;
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
-# the station on FreeDV Reporter
-REPORTER_PARTS = clients/gtk/reporter.c clients/gtk/reporter_link.c
-REPORTER_HEADERS = $(REPORTER_PARTS:.c=.h)
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
-	$(REPORTER_PARTS) \
+	$(REPORTER_PARTS) $(FREEDV_VIEW_PARTS) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/logbook_window.h clients/gtk/keyboard.h $(REPORTER_HEADERS) wifi.h hw/gpio.h hw/board.h \
+		clients/gtk/logbook_window.h clients/gtk/keyboard.h $(REPORTER_HEADERS) $(FREEDV_VIEW_PARTS:.c=.h) wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm
@@ -405,6 +407,13 @@ $(BUILD)/test_rtp_microphone: tests/test_rtp_microphone.c rtp_microphone.c rtp_m
 $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_microphone.c \
 		rtp_microphone.h rtp_audio.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
+
+$(BUILD)/test_freedv_stations: tests/test_freedv_stations.c clients/gtk/freedv_stations.c \
+		clients/gtk/freedv_stations.h clients/gtk/freedv_calling.c \
+		clients/gtk/freedv_calling.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags glib-2.0) -o $@ \
+		tests/test_freedv_stations.c clients/gtk/freedv_stations.c \
+		clients/gtk/freedv_calling.c $$(pkg-config --libs glib-2.0)
 
 # its waits for a mode or a dial to settle are short here
 $(BUILD)/test_reporter: tests/test_reporter.c $(REPORTER_PARTS) $(REPORTER_HEADERS) | $(BUILD)

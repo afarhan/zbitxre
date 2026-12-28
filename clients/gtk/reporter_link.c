@@ -6,7 +6,7 @@
 //
 // The server speaks Socket.IO, version 4, over a WebSocket, over TLS. No library
 // for the first two is on the radio, and little of them is needed, so they are
-// done here, on GLib's sockets as cluster_link.c is. Nothing waits: all of it is
+// done here, on GLib's sockets. Nothing waits: all of it is
 // done from the window's main loop.
 //
 // THE LAYERS
@@ -30,7 +30,9 @@
 //     <- 42["connection_successful"]
 //     -> 42["freq_change",{"freq":14236000,"sideband":"USB"}]
 //
-// The link is ON at connection_successful, and events are taken only then.
+// The link is ON at connection_successful, and events are sent only then. The
+// server's own events are handed on as they come, some of them before it: the
+// list of who is there is.
 //
 // WHEN IT IS LOST
 //
@@ -97,6 +99,7 @@
 
 static enum reporter_link_state state = REPORTER_LINK_OFF;
 static reporter_link_fn state_taker;
+static reporter_event_fn event_taker;
 static char server[SERVER_ROOM];
 static int is_plain;
 static char *who;
@@ -331,6 +334,8 @@ static void take_message(const char *text) {
 		stop_timer(&step_timer);
 		on_since_us = g_get_monotonic_time();
 		say(REPORTER_LINK_ON, "");
+	} else if (g_str_has_prefix(text, "42") && event_taker != NULL) {
+		event_taker(text + strlen("42"));
 	}
 }
 
@@ -580,9 +585,11 @@ static void connect_now(void) {
 }
 
 // who is the JSON that says who we are
-void reporter_link_start(const char *new_server, const char *new_who, reporter_link_fn take_state) {
+void reporter_link_start(const char *new_server, const char *new_who, reporter_link_fn take_state,
+		reporter_event_fn take_event) {
 	let_go();
 	state_taker = take_state;
+	event_taker = take_event;
 	is_plain = g_str_has_prefix(new_server, PLAIN);
 	if (is_plain)
 		new_server += strlen(PLAIN);

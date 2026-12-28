@@ -1039,6 +1039,17 @@ int logbook_window_is_open(void) {
 	return window != NULL && gtk_widget_get_visible(window);
 }
 
+// the caller has put this in CALL on the radio, which does not tell the client
+// that did. If CALL is being typed into, this is what is now typed in it
+void logbook_window_set_call(const char *callsign) {
+	if (window == NULL)
+		return;
+	snprintf(fields[CALL_FIELD].value, TEXT_ROOM, "%s", callsign);
+	if (editing == CALL_FIELD)
+		snprintf(typed, sizeof(typed), "%s", callsign);
+	show_fields();
+}
+
 // the window is opened, or brought to the front, and the radio is asked for
 // the entries of what was last searched for, every station at first. The
 // first time, the fields are as the radio has them, which the caller says;
