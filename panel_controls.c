@@ -18,6 +18,12 @@
 // numbers of their own too, since the panel sends them without being told
 // of them; the rest are numbered in the order of the table.
 //
+// There are 72 numbers for the rest, and more controls than that. The last in
+// the table get none, and the panel does not know of them. The speech
+// compressor comes early in it, and would have pushed one that the panel had
+// off it, so it is not numbered. The window has it. More numbers would need new
+// firmware in the panel.
+//
 // A number's value goes as it is. A choice's goes as which of its choices
 // it is, counted from 0, and comes back the same way. An action has no
 // value to go; what comes back is which of the things it can do is wanted.
@@ -63,11 +69,25 @@ static const struct {
 };
 #define FIXED ((int)(sizeof(fixed) / sizeof(fixed[0])))
 
+// the controls the panel is not told of, to leave their numbers to others
+static const char *const untold[] = { "COMP" };
+#define UNTOLD ((int)(sizeof(untold) / sizeof(untold[0])))
+
 static uint8_t number_of[CONTROLS_MAX];
 static uint8_t said[LINK_COUNTED_MAX];
 static int next_to_describe;
 static int is_describing;
 static int is_the_end_said;
+
+static int is_untold(const char *name) {
+	int i;
+
+	for (i = 0; i < UNTOLD; i++) {
+		if (!strcmp(name, untold[i]))
+			return 1;
+	}
+	return 0;
+}
 
 // the controls are given their numbers afresh each time they are described;
 // the table does not change once the radio has started
@@ -80,6 +100,8 @@ static void number_the_controls(void) {
 	memset(number_of, NOT_ON_THE_LINK, sizeof(number_of));
 	for (i = 0; i < control_count() && i < CONTROLS_MAX; i++) {
 		c = control_at(i);
+		if (is_untold(c->name))
+			continue;
 		for (f = 0; f < FIXED; f++) {
 			if (!strcmp(c->name, fixed[f].name))
 				number_of[i] = fixed[f].number;

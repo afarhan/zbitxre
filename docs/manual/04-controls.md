@@ -67,6 +67,7 @@ The group VOICE. Shown in USB, LSB and AM.
 |---|---|---|---|---|
 | **MIC** | 0–100, step 1 | 40 | Yes | The gain of the microphone input. It sits on the bottom row, beside TX and RX, and is also shown there in RADE1, RADE2 and VOIP. |
 | **BW_VOICE** (BW) | 300–3000 Hz, step 50 | 2200 | Yes | The width of the receiver's passband in the voice modes. The low edge stays at 300 Hz and this moves the high edge. AM, 2TONE and VOIP use the same bandwidth. |
+| **COMP** (COMPRESSION) | 0–10, step 1 | 0 | Yes | The speech compressor, for USB and LSB, and 0 for off. Higher is stronger. From 1 up, the peaks of the speech are held at the level of 2TONE's. The window does not show it in AM, where it does nothing. The zBitx's panel does not have it. |
 
 The bottom row also has the TX and RX buttons, which set **TX** ON and OFF.
 

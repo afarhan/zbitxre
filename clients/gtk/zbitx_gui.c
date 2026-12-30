@@ -1082,6 +1082,8 @@ static const char *row_control(const struct row *r) {
 static const char *label_of(const char *control) {
 	if (!strcmp(control, "AUDIO"))
 		return "VOL";
+	if (!strcmp(control, "COMP"))
+		return "COMPRESSION";
 	return control;
 }
 
@@ -1143,6 +1145,10 @@ static int is_row_shown(const struct row *r) {
 	if (!strcmp(r->control, "MIC"))
 		return !strcmp(mode_group(), "VOICE") || !strcmp(mode_group(), "RADE")
 			|| !strcmp(mode_group(), VOIP_GROUP);
+	// AM is a voice mode, but its speech is not compressed; modem_ssb.c
+	// says why
+	if (!strcmp(r->control, "COMP") && !strcmp(value_of("MODE"), "AM"))
+		return 0;
 	// who is heard over VoIP is on the status line
 	if (!strcmp(r->control, VOIP_SPEAKER_CONTROL))
 		return 0;

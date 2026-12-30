@@ -437,6 +437,7 @@ table is the list in the source when this chapter was written, for reference.
 | RADIO | `TX` | choice | `OFF/ON` | Refused in modes that do not transmit. See "Transmitting" below. |
 | VOICE | `MIC` | number | 0–100 | |
 | VOICE | `BW_VOICE` | number | 300–3000, step 50 | `modems/modem_ssb.c` |
+| VOICE | `COMP` | number | 0–10 | The speech compressor, in USB and LSB; 0 is off. `modems/modem_ssb.c` |
 | STATION | `MYCALLSIGN`, `MYGRID` | text | | |
 | STATION | `FT8_OPS` | choice | `NORMAL/RUNNING/POUNCING` | `ft8_qso.c` |
 | STATION | `FT8_REPLY` | choice | `RR73/RRR` | |
