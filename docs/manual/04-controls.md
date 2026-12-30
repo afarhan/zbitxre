@@ -49,6 +49,7 @@ the rest are in the list on the right.
 | **DRIVE** | 0–100, step 1 | 40 | Yes | The transmitter's drive. The radio scales it for the band in use. |
 | **AGC** | OFF / SLOW / MED / FAST | SLOW | Yes | How fast the receiver's gain follows the signal. |
 | **DNR** | 0–10, step 1 | 0 | Yes | The noise reduction, NR in the window, which turns the hiss down under a voice or CW, and 0 for off. Higher is stronger. It works in USB, LSB, AM, CW and CWR, and the window shows it there, in the list. It does nothing in the other modes, though the web page shows it in all of them. The zBitx's panel does not have it. |
+| **NB** | OFF / ON | OFF | Yes | The noise blanker, which takes clicks, as from ignition, out of what is received. It works in every mode, before the receiver. The zBitx's panel does not have it. |
 | **TX** | OFF / ON | OFF | No | Whether the radio is transmitting. It is not a row of the list: in the voice modes, RADE and 2TONE it is worked by the TX and RX buttons on the bottom row, and by the microphone's PTT. VOIP, which never transmits, refuses it. The radio goes back to receive by itself after two minutes of continuous transmission. |
 
 Beside them on the top row are **STEP** and **VFO**, which belong to the

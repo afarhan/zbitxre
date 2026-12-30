@@ -20,9 +20,9 @@
 //
 // There are 72 numbers for the rest, and more controls than that. The last in
 // the table get none, and the panel does not know of them. The noise reduction
-// comes early in it, and would have pushed one that the panel had off it, so it
-// is not numbered. The window has it. More numbers would need new firmware in
-// the panel.
+// and the noise blanker come early in it, and would have pushed two that the
+// panel had off it, so they are not numbered. The window has them. More numbers
+// would need new firmware in the panel.
 //
 // A number's value goes as it is. A choice's goes as which of its choices
 // it is, counted from 0, and comes back the same way. An action has no
@@ -70,7 +70,7 @@ static const struct {
 #define FIXED ((int)(sizeof(fixed) / sizeof(fixed[0])))
 
 // the controls the panel is not told of, to leave their numbers to others
-static const char *const untold[] = { "DNR" };
+static const char *const untold[] = { "DNR", "NB" };
 #define UNTOLD ((int)(sizeof(untold) / sizeof(untold[0])))
 
 static uint8_t number_of[CONTROLS_MAX];

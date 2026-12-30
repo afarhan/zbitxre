@@ -4861,10 +4861,11 @@ static int is_in_list(const struct known *k) {
 // own, of which only the mode in use's are shown, and after them the rest
 // of the radio's own. The order of CW's is the author's: what is touched
 // often is at the top, BW, the speed and the pitch, and what is set once
-// and left is under it. DNR, which is turned while listening, goes with BW
+// and left is under it. DNR, which is turned while listening, goes with BW,
+// and NB, which is every mode's, comes after what CW needs at hand
 static void make_list(void) {
 	static const char *const first_in_cw[] = {
-		"WPM", "PITCH", "SIDETONE", "CW_DELAY", "CW_INPUT", NULL,
+		"WPM", "PITCH", "NB", "SIDETONE", "CW_DELAY", "CW_INPUT", NULL,
 	};
 	const struct top_place *p;
 	struct known *k;

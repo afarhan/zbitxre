@@ -107,6 +107,7 @@
 
 #include "sdr.h"
 #include "noise_reduction.h"
+#include "noise_blanker.h"
 #include "control.h"
 #include "radio_clock.h"
 #include "modem.h"
@@ -436,6 +437,17 @@ static int apply_noise_reduction(struct control *c, const char *value, char *why
 	return 0;
 }
 
+// clicks, as from ignition, taken out of what the receiver is given, asked for
+// by KK4DAS on 29 December 2026; dsp/noise_blanker.c says how. It is for every
+// mode, the ones that decode as well
+static int apply_noise_blanker(struct control *c, const char *value, char *why, int room) {
+	(void)c;
+	(void)why;
+	(void)room;
+	noise_blanker_set(!strcmp(value, "ON"));
+	return 0;
+}
+
 static int apply_agc(struct control *c, const char *value, char *why, int room) {
 	(void)c;
 	(void)why;
@@ -548,6 +560,12 @@ static struct control noise_reduction = {
 	.value = "0", .apply = apply_noise_reduction,
 };
 
+static struct control noise_blanker = {
+	.group = "RADIO", .name = "NB", .kind = CONTROL_CHOICE,
+	.choices = "OFF/ON",
+	.value = "OFF", .apply = apply_noise_blanker,
+};
+
 static struct control my_callsign = {
 	.group = "STATION", .name = "MYCALLSIGN", .kind = CONTROL_TEXT,
 };
@@ -633,6 +651,7 @@ int radio_open(void) {
 			|| control_register(&if_gain) < 0 || control_register(&drive) < 0
 			|| control_register(&mic) < 0 || control_register(&agc) < 0
 			|| control_register(&noise_reduction) < 0
+			|| control_register(&noise_blanker) < 0
 			|| control_register(&tx) < 0 || control_register(&my_callsign) < 0
 			|| control_register(&my_grid) < 0 || control_register(&clock_control) < 0
 			|| control_register(&time_set) < 0 || control_register(&power) < 0
