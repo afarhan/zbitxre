@@ -2051,7 +2051,8 @@ int main(int argc, char **argv) {
 	panel_wifi_open();
 	panel_log_open(LOGBOOK_FILE);
 	ft8_qso_open();
-	logger_open();
+	if (logger_open() < 0)
+		printf("the logbook's entry cannot be written: a control of it was refused\n");
 	settings_set_extras(radio_save_bands, radio_load_band);
 	settings_load(SETTINGS_FILE);
 	control_on_change(on_control_changed);

@@ -31,7 +31,8 @@ the radio back to receive first.
 ![LSB on the 40 metre net, 7.150 MHz](images/window-lsb.png)
 
 The list has **BW**, the width of what you hear: the low edge stays at
-300 Hz and BW moves the top edge, from 300 to 3000 Hz. The bottom row has
+300 Hz and BW moves the top edge, from 300 to 3000 Hz. Under it is
+**NR**, the noise reduction. The bottom row has
 **MIC**, the microphone's gain, and **TX** and **RX**.
 
 To talk, hold the microphone's PTT, or tap **TX**; let go, or tap **RX**, to
@@ -46,6 +47,24 @@ meter shows the power and the SWR.
   The carrier alone is a quarter of the power at the peaks of full
   modulation, which is as far as MIC can take it.
 
+### Noise reduction
+
+**NR**, in the list in USB, LSB, AM, CW and CWR, turns down the steady hiss
+under a voice or CW. At 0 it is off, and the sound is as it always was. Try 6.
+Higher numbers take away more: the hiss between overs falls by about 6 dB at
+3, 11 dB at 6 and 15 dB at 10. A weak voice is turned down a little as well,
+and at 10 it can sound hollow; then turn NR down.
+
+- It works on steady noise. It does nothing for clicks and ignition noise, and
+  it does not remove another station.
+- It takes a second or two to learn the noise when it is turned on or the
+  mode is changed.
+- What you hear is 32 ms later than with NR at 0. Your sidetone is not delayed.
+- The S meter, the waterfall and the CW reader work from the signal before NR,
+  and are the same at any setting.
+- The sound streamed to a phone or a computer is as you hear it, with NR. If a program on a computer decodes signals from the radio's
+  sound, set NR to 0. FT8, JTTY, RADE1 and RADE2 in the radio never use it.
+
 ## CW and CWR
 
 ![CW on 40 metres, with the macros on the bottom row](images/window-cw.png)
@@ -56,6 +75,7 @@ interference.
 The list has:
 
 - **BW**, the width of the passband, centred on PITCH;
+- **NR**, the noise reduction, described under "Noise reduction" above;
 - **WPM**, the keyer's speed, 5 to 50 words a minute;
 - **PITCH**, the tone you hear a signal at, and your sidetone;
 - **SIDETONE**, how loud the sidetone is while you send;
