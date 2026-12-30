@@ -144,6 +144,7 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rtp_voip
 	$(BUILD)/test_wav_file
 	$(BUILD)/test_recorder
+	$(BUILD)/test_recorder zbitx
 	$(BUILD)/test_telephone
 	$(BUILD)/test_cat
 	$(BUILD)/test_rade_codec

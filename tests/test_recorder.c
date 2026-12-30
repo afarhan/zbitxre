@@ -13,6 +13,12 @@
 // The receiver is given a tone that is heard at HEARD_HZ, and the microphone
 // one of MIC_HZ on top of a standing level, so that it is seen in a recording
 // which of them is where.
+//
+//     build/test_recorder            as an sbitx v3
+//     build/test_recorder zbitx      as a zbitx
+//
+// The two differ in where the receiver's middle is, in the order the
+// transmitter is switched, and in the filters.
 
 #define main main_of_the_radio_program
 #include "../tools/sdr.c"
@@ -29,7 +35,7 @@
 
 #define BLOCK AUDIO_BLOCK_FRAMES
 #define BLOCKS_A_SECOND 93.75
-#define IF_HZ 24000.0
+#define BIN_HZ 46.875
 #define HEARD_HZ 1000.0
 #define MIC_HZ 700.0
 #define OTHER_MIC_HZ 1500.0
@@ -47,6 +53,7 @@ static double test_ms = 1000;
 static double if_phase;
 static double mic_phase;
 static double mic_hz = MIC_HZ;
+static double if_hz;
 static double sent_power;
 static double sent_peak;
 static double speaker_power;
@@ -136,7 +143,7 @@ static void one_block(void) {
 	for (i = 0; i < BLOCK; i++) {
 		receiver[i] = (int32_t)(2.0e7 * sin(if_phase));
 		microphone[i] = (int32_t)(STANDING_LEVEL + MIC_LEVEL * sin(mic_phase));
-		if_phase = fmod(if_phase + 2 * M_PI * (IF_HZ + HEARD_HZ) / AUDIO_RATE_HZ, 2 * M_PI);
+		if_phase = fmod(if_phase + 2 * M_PI * (if_hz + HEARD_HZ) / AUDIO_RATE_HZ, 2 * M_PI);
 		mic_phase = fmod(mic_phase + 2 * M_PI * mic_hz / AUDIO_RATE_HZ, 2 * M_PI);
 	}
 	hw_stand_in_block(&block);
@@ -625,14 +632,23 @@ static void a_drive_that_fails(void) {
 	expect(is("RECORD", "OFF") && last_said[0] != 0, "ends the recording, and is told");
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+	const char *radio = "sbitxv3";
 	char command[128];
 
 	if (mkdtemp(test_folder) == NULL)
 		return 1;
 	snprintf(contacts, sizeof(contacts), "%s/recordings", test_folder);
 	snprintf(clip_file, sizeof(clip_file), "%s/clip.wav", test_folder);
-	hw_stand_in_radio("sbitxv3");
+	if (argc > 1)
+		radio = argv[1];
+	if (board_find(radio) == NULL) {
+		printf("there is no radio %s\n", radio);
+		return 1;
+	}
+	printf("as a radio of the kind %s\n", radio);
+	if_hz = board_find(radio)->centre_bin * BIN_HZ;
+	hw_stand_in_radio(radio);
 	if (setup() < 0)
 		return 1;
 	radio_open();
