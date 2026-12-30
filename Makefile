@@ -363,14 +363,16 @@ gui: $(GUI)
 CLUSTER_PARTS = clients/gtk/cluster_view.c clients/gtk/cluster_page.c \
 	clients/gtk/cluster_settings.c clients/gtk/spot_page.c \
 	clients/gtk/cluster_link.c clients/gtk/spots.c clients/gtk/countries.c
+# the cluster's file is written by it
+PRIVATE_FILE = clients/gtk/private_file.c
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
-	$(CLUSTER_PARTS) \
+	$(CLUSTER_PARTS) $(PRIVATE_FILE) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
 		clients/gtk/cluster_view.h clients/gtk/cluster_page.h clients/gtk/spot_page.h clients/gtk/cluster_settings.h clients/gtk/cluster_link.h \
-		clients/gtk/spots.h clients/gtk/countries.h \
+		clients/gtk/spots.h clients/gtk/countries.h $(PRIVATE_FILE:.c=.h) \
 		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
@@ -420,10 +422,11 @@ $(BUILD)/test_cluster_link: tests/test_cluster_link.c clients/gtk/cluster_link.c
 
 $(BUILD)/test_cluster_settings: tests/test_cluster_settings.c \
 		clients/gtk/cluster_settings.c clients/gtk/cluster_settings.h \
+		$(PRIVATE_FILE) $(PRIVATE_FILE:.c=.h) \
 		clients/gtk/cluster_link.h clients/gtk/spots.c clients/gtk/spots.h \
 		clients/gtk/countries.c clients/gtk/countries.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
-		tests/test_cluster_settings.c clients/gtk/cluster_settings.c \
+		tests/test_cluster_settings.c clients/gtk/cluster_settings.c $(PRIVATE_FILE) \
 		clients/gtk/spots.c clients/gtk/countries.c $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \

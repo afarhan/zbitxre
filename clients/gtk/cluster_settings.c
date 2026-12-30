@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include "cluster_settings.h"
+#include "private_file.h"
 
 #define CLUSTER "cluster"
 #define FILTER "filter"
@@ -45,7 +46,6 @@
 #define MOST_MINUTES 1440
 #define SECONDS_A_MINUTE 60
 #define ZONES_ROOM 128
-#define ONLY_THE_OWNER 0600
 
 static const char *const kind_names[SPOT_KINDS] = { "CW", "PHONE", "FT8", "OTHER" };
 static const char *const continent_names[SPOT_CONTINENTS] = {
@@ -285,8 +285,7 @@ int cluster_settings_save(const char *path, const struct cluster_settings *setti
 
 	text = g_key_file_to_data(file, &length, NULL);
 	g_mkdir_with_parents(folder, 0700);
-	is_saved = g_file_set_contents_full(path, text, (gssize)length,
-		G_FILE_SET_CONTENTS_CONSISTENT, ONLY_THE_OWNER, NULL);
+	is_saved = private_file_save(path, text, length);
 	g_free(text);
 	g_free(folder);
 	g_key_file_free(file);
