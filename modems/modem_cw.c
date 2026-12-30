@@ -997,6 +997,9 @@ static void rx_cw(complex float *bins) {
 	demod_ssb(bins, baseband_output);
 	cw_rx(baseband_output, MAX_BINS/2);
 	cw_rx_reader(bins);
+	//the decoders have had the audio as it was, and the sidetone, which
+	//must not be late, is put in after
+	reduce_noise(baseband_output);
 	key_a_block(baseband_output, NULL);
 	speaker_play(baseband_output, MAX_BINS/2);
 }

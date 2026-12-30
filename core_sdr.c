@@ -51,7 +51,8 @@
 // A modem is a file in modems/, and modem.h says what one is. Its rx() is
 // given the bins. It uses the primitives here to turn them into sound:
 // demod_ssb() and demod_am() carry on from the bins to demodulated audio,
-// filtered and levelled, in the steps of zbitxv2's rx_linear(), and
+// filtered and levelled, in the steps of zbitxv2's rx_linear(),
+// reduce_noise() turns the hiss in it down, if the control DNR is over 0, and
 // speaker_play() sends audio to the speaker. What else it does with the
 // audio, decoding CW or FT8, is its own business.
 //
@@ -199,6 +200,8 @@
 #include "rtp_audio.h"
 #include "rtp_microphone.h"
 #include "rtp_voip.h"
+#include "noise_reduction.h"
+#include "noise_blanker.h"
 #include "kiss_fft.h"
 
 static int center_bin = 512;
@@ -367,6 +370,8 @@ static uint32_t oscillator_hz = 0;
 static const struct modem *modem_wanted = NULL;
 static const struct modem *modem_in_use = NULL;
 static int32_t *speaker_now = NULL;
+//what agc2() last multiplied a block by, for the noise reduction
+static double agc_gain_of_block = 0;
 
 static void offer_the_receiver(){
 	struct offer *o = &offers[offer_filling];
@@ -391,6 +396,7 @@ static void take_the_newest_offer(){
 	struct offer *o = &offers[offer_in_use];
 	if (o->modem != modem_in_use && o->modem != NULL){
 		modem_in_use = o->modem;
+		noise_reduction_restart();
 		if (modem_in_use->reset)
 			modem_in_use->reset();
 	}
@@ -642,6 +648,7 @@ static double agc2(struct rx *r){
 	if (r->agc_speed == -1){
 		for (i=0; i < MAX_BINS/2; i++)
 			r->fft_time[i+(MAX_BINS/2)] *= 10000000;
+		agc_gain_of_block = 10000000;
 		return 10000000;
 	}
 
@@ -671,6 +678,7 @@ static double agc2(struct rx *r){
 	else if (r->agc_loop <= 0){
 		agc_ramp = (agc_gain_should_be - r->agc_gain) / (MAX_BINS/2);
 	}
+	agc_gain_of_block = r->agc_gain;
 
 	if (agc_ramp != 0){
 		for (i = 0; i < MAX_BINS/2; i++){
@@ -852,6 +860,19 @@ void demod_am(complex float *bins, int32_t *baseband_output){
 	//STEP 9: send the output back to where it needs to go
 	for (i= 0; i < MAX_BINS/2; i++)
 		baseband_output[i] = cabs(r->fft_time[i+(MAX_BINS/2)]);
+}
+
+/*
+	the noise under a voice or CW turned down, by as much as the control
+	DNR says, in the audio that demod_ssb() or demod_am() has just given.
+	for the modems that are listened to: a decoder is to be given the
+	audio before this. DIGI has no modem of its own and is received by
+	USB's, but it is for decoders, so it is left alone here.
+*/
+void reduce_noise(int32_t *audio){
+	if (rx_list->mode == MODE_DIGITAL)
+		return;
+	noise_reduction_block(audio, agc_gain_of_block);
 }
 
 /*
@@ -1107,8 +1128,15 @@ static void sound_process(
 		tx_process(input_rx, input_mic, output_speaker, output_tx, n_samples);
 		return;
 	}
-	if (atomic_exchange(&rx_process_restart, 0))
+	if (atomic_exchange(&rx_process_restart, 0)){
 		fft_reset_m_bins();
+		noise_reduction_after_a_gap();
+		noise_blanker_restart();
+	}
+	// the clicks go before anything is worked out from the samples, so
+	// that the AGC, the S meter, the spectrum and every modem are without
+	// them
+	noise_blanker_block(input_rx);
 	rx_linear(input_rx, input_mic, output_speaker, output_tx, n_samples);
 	atomic_store(&s_meter, calculate_s_meter());
 }
@@ -1379,6 +1407,10 @@ int setup(void){
 	for (int m = 0; modem_list[m] != NULL; m++){
 		if (modem_list[m]->start)
 			modem_list[m]->start();
+	}
+	if (noise_reduction_open() < 0){
+		printf("there is no memory for the noise reduction\n");
+		return -1;
 	}
 	modem_wanted = modem_find("LSB");
 	modem_in_use = modem_wanted;

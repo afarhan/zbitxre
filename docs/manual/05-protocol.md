@@ -434,6 +434,8 @@ table is the list in the source when this chapter was written, for reference.
 | RADIO | `IF` | number | 0–100 | Sound card input gain |
 | RADIO | `DRIVE` | number | 0–100 | |
 | RADIO | `AGC` | choice | `OFF/SLOW/MED/FAST` | |
+| RADIO | `DNR` | number | 0–10 | The noise reduction, NR in the window, in USB, LSB, AM, CW and CWR; 0 is off. It changes the sound that is streamed too, so a program that decodes signals from that sound should have it at 0. `radio.c` |
+| RADIO | `NB` | choice | `OFF/ON` | The noise blanker, in every mode. Its samples are taken before the spectrum, so the spectrum and `SMETER` are without the clicks too. `radio.c` |
 | RADIO | `TX` | choice | `OFF/ON` | Refused in modes that do not transmit. See "Transmitting" below. |
 | VOICE | `MIC` | number | 0–100 | |
 | VOICE | `BW_VOICE` | number | 300–3000, step 50 | `modems/modem_ssb.c` |
