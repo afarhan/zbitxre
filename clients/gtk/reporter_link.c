@@ -402,7 +402,10 @@ static int take_one_frame(void) {
 	}
 	if (come->len < head + length)
 		return 0;
-	frame = g_memdup2(d + head, length);
+	// g_memdup2() is not in the GLib of a zbitx's Raspbian buster
+	frame = g_malloc(length);
+	if (length > 0)
+		memcpy(frame, d + head, length);
 	g_byte_array_remove_range(come, 0, (guint)(head + length));
 	take_frame(flags, frame, length);
 	g_free(frame);
