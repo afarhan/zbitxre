@@ -60,8 +60,9 @@ static const char *const not_kept[] = { "BAND", "STACK", "TX", "CLOCK", "TIME_SE
 	"WIFI_SSID" };
 #define NOT_KEPT ((int)(sizeof(not_kept) / sizeof(not_kept[0])))
 // what the panel measures, the entry being written for the logbook, and
-// what was last said of reaching the radio from afar
-static const char *const groups_not_kept[] = { "METER", "LOGGER", "REMOTE" };
+// what was last said of reaching the radio from afar; the crystal is kept in
+// hw_settings.ini, by crystal_file.c
+static const char *const groups_not_kept[] = { "METER", "LOGGER", "REMOTE", "CRYSTAL" };
 #define GROUPS_NOT_KEPT ((int)(sizeof(groups_not_kept) / sizeof(groups_not_kept[0])))
 
 static char file_path[PATH_MAX_LENGTH];

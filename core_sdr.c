@@ -199,6 +199,7 @@
 #include "rtp_audio.h"
 #include "rtp_microphone.h"
 #include "rtp_voip.h"
+#include "crystal_check.h"
 #include "kiss_fft.h"
 
 static int center_bin = 512;
@@ -418,6 +419,16 @@ static void radio_tune_to(u_int32_t f){
 
 uint32_t oscillator_frequency(void){
 	return oscillator_hz;
+}
+
+// another figure for the Si5351's crystal, while the radio runs: both
+// oscillators are set again from it, on the frequencies they had
+int sdr_use_crystal(uint32_t hz){
+	if (si5351_set_crystal(hz) < 0)
+		return -1;
+	si5351_set_freq(BFO_CLOCK, bfo_freq);
+	si5351_set_freq(OSCILLATOR_CLOCK, oscillator_hz);
+	return 0;
 }
 
 static void fft_init(){
@@ -1142,6 +1153,9 @@ static int is_speech_going_out(void){
 }
 
 static void sound_block(struct audio_block *block){
+	// the crystal is checked from the samples as the card gave them;
+	// crystal_check.c says how
+	crystal_check_take(block->from_receiver, block->frames, atomic_load(&in_tx));
 	for (int i = 0; i < block->frames; i++){
 		input_rx_halved[i] = block->from_receiver[i] / 2;
 		input_mic_halved[i] = block->from_microphone[i] / 2;

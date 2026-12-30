@@ -28,3 +28,5 @@ int si5351_set_freq(int clock, uint32_t hz);
 int si5351_clock_off(int clock);
 int si5351_read_status(uint8_t *status);
 int si5351_write_failures(void);
+double si5351_multiplier(int clock);
+int si5351_times_set(void);

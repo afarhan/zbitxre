@@ -502,6 +502,7 @@
 #include "keyboard.h"
 #include "wifi.h"
 #include "logbook_window.h"
+#include "calibration_page.h"
 #include "sha256.h"
 
 #define DEFAULT_RADIO "sbitx.local"
@@ -959,6 +960,8 @@ static char through_nonce[2 * NONCE_BYTES + 1];
 static char through_key[SHA256_HEX_ROOM];
 static int has_through_key;
 static struct known password_asked;
+// what is typed is FREQ CAL's other frequency, calibration_page.c's
+static struct known calibration_frequency;
 // in the place of a control to type a text for: the keyboard is sending CW
 // KBD's keyboard, over the lower part of the radio's own screen, the box
 // of what is typed and not yet sent, and the button that sends or pauses
@@ -2171,6 +2174,8 @@ static void handle_line(const char *name, char *value) {
 			&& strcmp(value_of("CLOCK"), value))
 		take_start_of_minute();
 	if (!strcmp(name, "ERROR")) {
+		if (!strncmp(value, CALIBRATION_DO_CONTROL " ", strlen(CALIBRATION_DO_CONTROL " ")))
+			calibration_page_refused(value + strlen(CALIBRATION_DO_CONTROL " "));
 		show_status(value);
 		return;
 	}
@@ -2194,6 +2199,8 @@ static void handle_line(const char *name, char *value) {
 			&& (!strcmp(k->group, STATION_GROUP) || !strcmp(k->group, REMOTE_GROUP)
 			|| !strcmp(k->group, CONNECTIONS_GROUP) || !strcmp(k->name, WIFI_SSID_CONTROL)))
 		fill_settings();
+	if (!strcmp(k->group, CALIBRATION_GROUP))
+		calibration_page_show();
 }
 
 // the one try that is waiting to be made
@@ -2860,6 +2867,12 @@ static void show_typed(void) {
 	gtk_label_set_text(GTK_LABEL(typed_label), with_mark);
 }
 
+static const char *page_typed_from(void) {
+	if (typed_for == &calibration_frequency)
+		return CALIBRATION_REFERENCES_PAGE;
+	return PAGE_SETTINGS;
+}
+
 // the screen a text is typed on, for a control, beginning with what it has
 static void open_text(struct known *k) {
 	typed_for = k;
@@ -3144,6 +3157,10 @@ static void save_typed(void) {
 		take_typed_password(typed);
 		return;
 	}
+	if (typed_for == &calibration_frequency) {
+		calibration_page_typed(typed);
+		return;
+	}
 	if (typed_for != NULL && typed[0] != 0 && strcmp(typed, typed_for->value)) {
 		snprintf(typed_for->value, CONTROL_VALUE_MAX, "%.*s", CONTROL_VALUE_MAX - 1, typed);
 		send_line(typed_for->name, typed_for->value);
@@ -3165,6 +3182,8 @@ static void on_text_key(char key) {
 // back from a screen to the one it was reached from
 static void on_back_pressed(GtkButton *button, gpointer page) {
 	(void)button;
+	if (is_page_shown(PAGE_TEXT))
+		page = (gpointer)page_typed_from();
 	show_page(page);
 }
 
@@ -3445,6 +3464,8 @@ static void act_on_connections_row(gpointer unused);
 typedef void (*row_act_fn)(gpointer data);
 
 static GtkWidget *wifi_list;
+static GtkWidget *calibration_list;
+static GtkWidget *calibration_references;
 
 static GtkWidget *shown_page_list(void) {
 	if (is_page_shown(PAGE_SETTINGS))
@@ -3453,6 +3474,10 @@ static GtkWidget *shown_page_list(void) {
 		return connections_list;
 	if (is_page_shown(PAGE_WIFI))
 		return wifi_list;
+	if (is_page_shown(CALIBRATION_PAGE))
+		return calibration_list;
+	if (is_page_shown(CALIBRATION_REFERENCES_PAGE))
+		return calibration_references;
 	return NULL;
 }
 
@@ -3777,6 +3802,43 @@ static GtkWidget *create_wifi_key_page(void) {
 	return page;
 }
 
+// FREQ CAL, on the radio's own screen: calibration_page.c's
+
+static void type_calibration_frequency(void) {
+	snprintf(calibration_frequency.name, sizeof(calibration_frequency.name), "FREQUENCY, MHz");
+	calibration_frequency.value[0] = 0;
+	open_text(&calibration_frequency);
+}
+
+static void make_calibration_page(void) {
+	static const struct calibration_page_owner owner = {
+		send_line, value_of, list_row_new, row_add_arrow, page_row_add, show_page,
+		open_page_list, type_calibration_frequency,
+	};
+
+	calibration_page_make(calibration_list, calibration_references, &owner);
+}
+
+static void act_on_calibration_row(gpointer unused) {
+	(void)unused;
+	calibration_page_open();
+}
+
+// however the page is left, the radio is told, and goes back to where it was
+static void on_page_changed(GObject *stack, GParamSpec *what, gpointer unused) {
+	static int was_calibrating;
+	int is_calibrating = is_page_shown(CALIBRATION_PAGE)
+		|| is_page_shown(CALIBRATION_REFERENCES_PAGE)
+		|| (is_page_shown(PAGE_TEXT) && typed_for == &calibration_frequency);
+
+	(void)stack;
+	(void)what;
+	(void)unused;
+	if (was_calibrating && !is_calibrating)
+		calibration_page_closed();
+	was_calibrating = is_calibrating;
+}
+
 // the two screens' rows, made afresh each time they are shown. The
 // settings: the radio's texts and choices in the group STATION, and a row
 // that opens the connections. The connections: the switches in the group
@@ -3795,6 +3857,11 @@ static void fill_settings(void) {
 		gtk_label_set_text(GTK_LABEL(value), value_of(WIFI_SSID_CONTROL));
 		row_add_arrow(row);
 		page_row_add(settings_list, row, act_on_wifi_row, NULL);
+	}
+	if (is_on_the_radio() && find_known(CALIBRATION_STATUS_CONTROL) != NULL) {
+		row = list_row_new(CALIBRATION_ROW, &value);
+		row_add_arrow(row);
+		page_row_add(settings_list, row, act_on_calibration_row, NULL);
 	}
 	// set at the radio and nowhere else
 	if (!is_remote) {
@@ -4025,7 +4092,7 @@ static gboolean on_key_while_typing(const GdkEventKey *event) {
 	if (event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter)
 		save_typed();
 	else if (event->keyval == GDK_KEY_Escape)
-		show_page(PAGE_SETTINGS);
+		show_page(page_typed_from());
 	else if (event->keyval == GDK_KEY_BackSpace)
 		rub_out();
 	else if (character >= ' ' && character <= '~')
@@ -5361,7 +5428,14 @@ static GtkWidget *create_window(void) {
 	gtk_stack_add_named(GTK_STACK(pages),
 		create_list_page("WIFI", PAGE_SETTINGS, &wifi_list), PAGE_WIFI);
 	gtk_stack_add_named(GTK_STACK(pages), create_wifi_key_page(), PAGE_WIFI_KEY);
+	gtk_stack_add_named(GTK_STACK(pages),
+		create_list_page(CALIBRATION_ROW, PAGE_SETTINGS, &calibration_list), CALIBRATION_PAGE);
+	gtk_stack_add_named(GTK_STACK(pages),
+		create_list_page("REFERENCE", CALIBRATION_PAGE, &calibration_references),
+		CALIBRATION_REFERENCES_PAGE);
+	make_calibration_page();
 	gtk_stack_add_named(GTK_STACK(pages), create_text_page(), PAGE_TEXT);
+	g_signal_connect(pages, "notify::visible-child", G_CALLBACK(on_page_changed), NULL);
 	gtk_container_add(GTK_CONTAINER(window), pages);
 
 	g_signal_connect(screen, "size-allocate", G_CALLBACK(on_screen_sized), NULL);

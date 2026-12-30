@@ -196,6 +196,7 @@ int sdr_is_audio_open(void);
 
 void sdr_request(char *request, char *response);
 uint32_t oscillator_frequency(void);
+int sdr_use_crystal(uint32_t hz);
 void set_spectrum_speed(int speed);
 
 // what a modem has to work with; modem.h says what a modem is

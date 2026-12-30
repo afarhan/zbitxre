@@ -257,6 +257,7 @@
 #include "rtp_audio.h"
 #include "rtp_microphone.h"
 #include "rtp_voip.h"
+#include "crystal_control.h"
 #include "ft8_qso.h"
 #include "logger.h"
 #include "messages.h"
@@ -1812,6 +1813,10 @@ static void follow_ptt(long now) {
 		if (is_keyed && !is_ptt_to_be_let_go) {
 			set_setting("TX", "ON", ORIGIN_NONE);
 			is_ptt_transmitting = 1;
+			// refused while the crystal is checked: neither the PTT now
+			// held is to ask again and again, nor to key the radio after
+			if (radio_is_lent())
+				is_ptt_to_be_let_go = 1;
 		}
 		return;
 	}
@@ -1953,6 +1958,7 @@ static void main_loop(void) {
 		record_save();
 		tx_record_save();
 		play_fill();
+		crystal_control_poll(now_ms());
 		follow_ptt(now_ms());
 		follow_voip(now_ms());
 		panel_poll(now_ms(), on_panel_record, on_panel_bytes);
@@ -2052,6 +2058,8 @@ int main(int argc, char **argv) {
 	panel_log_open(LOGBOOK_FILE);
 	ft8_qso_open();
 	logger_open();
+	if (crystal_control_open(hw_settings_file) < 0)
+		printf("the crystal cannot be checked: too many controls\n");
 	settings_set_extras(radio_save_bands, radio_load_band);
 	settings_load(SETTINGS_FILE);
 	control_on_change(on_control_changed);
@@ -2083,6 +2091,7 @@ int main(int argc, char **argv) {
 	signal(SIGHUP, on_signal);
 	main_loop();
 	set_setting("TX", "OFF", ORIGIN_NONE);
+	crystal_control_close();
 	settings_save();
 	report();
 	server_close();

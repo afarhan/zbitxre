@@ -9,5 +9,8 @@
 
 int radio_open(void);
 void radio_poll(long now_ms);
+int radio_lend(int hz, const char *mode);
+void radio_take_back(void);
+int radio_is_lent(void);
 void radio_save_bands(FILE *file);
 int radio_load_band(const char *name, const char *value);

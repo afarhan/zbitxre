@@ -20,6 +20,11 @@
 // a contact at a time from now, and key_take_event() reports it once that
 // time has come, moving the contact's pin as it does.
 //
+// The sound card's clock may be made to run fast or slow of that clock, with
+// hw_stand_in_card_clock(); blocks to go missing, with
+// hw_stand_in_blocks_dropped(); and the block at hand to come late, with
+// hw_stand_in_block_late().
+//
 // Which radio it is, setup() reads from the radio's hw_settings.ini. A test
 // says which with hw_stand_in_radio() before it calls setup(): a file of
 // that one line is written for the occasion and the core is pointed at it.
@@ -37,24 +42,36 @@
 #include "board.h"
 #include "key.h"
 #include "sdr.h"
+#include "si5351.h"
 #include "hw_stand_ins.h"
 
 #define PINS 64
+#define SI5351_REGISTERS 256
+#define SI5351_PLL_A 26
+#define SI5351_PLL_B 34
+#define SI5351_DIVIDER_1 50
+#define SI5351_DIVIDER_2 58
+#define SI5351_P_OFFSET 512
+#define SI5351_P_SCALE 128
 #define PIN_IS_HIGH 1
 
 #define KEY_EVENTS_MAX 64
 #define US_PER_SECOND 1000000LL
+#define MILLION 1e6
 #define RADIO_FILE_MAX 1024
 
 static audio_block_fn radio_block;
 static int pin_level[PINS];
 static long pin_changed_at[PINS];
 static long pin_changes;
+static uint8_t si5351_registers[SI5351_REGISTERS];
 
 static const struct board *key_board;
 static struct key_event key_events[KEY_EVENTS_MAX];
 static int key_event_count;
 static int64_t frames_handed_over;
+static double card_fast_ppm;
+static int64_t block_late_us;
 
 int gpio_open(void) {
 	int i;
@@ -114,11 +131,44 @@ void i2c_close(void) {
 }
 
 int i2c_write(uint8_t address, uint8_t reg, const uint8_t *values, int count) {
-	(void)address;
-	(void)reg;
-	(void)values;
-	(void)count;
+	int i;
+
+	for (i = 0; address == SI5351_ADDRESS && i < count && reg + i < SI5351_REGISTERS; i++)
+		si5351_registers[reg + i] = values[i];
 	return 0;
+}
+
+// a PLL's or a divider's a + b/c, from the eight registers it was last given
+static double ratio_in(int reg) {
+	const uint8_t *r = si5351_registers + reg;
+	double p1 = ((r[2] & 0x03) << 16) | (r[3] << 8) | r[4];
+	double p2 = ((r[5] & 0x0F) << 16) | (r[6] << 8) | r[7];
+	double p3 = ((r[5] & 0xF0) << 12) | (r[0] << 8) | r[1];
+
+	return (p1 + SI5351_P_OFFSET + p2 / p3) / SI5351_P_SCALE;
+}
+
+// where the sound card would hear a carrier, if the Si5351 had this crystal:
+// its two outputs are worked out from its registers, as its data sheet has
+// them, so that a test does not go by what the radio believes of itself
+double hw_stand_in_heard_at(double carrier_hz, double crystal_hz) {
+	double oscillator = crystal_hz * ratio_in(SI5351_PLL_A) / ratio_in(SI5351_DIVIDER_2);
+	double bfo = crystal_hz * ratio_in(SI5351_PLL_B) / ratio_in(SI5351_DIVIDER_1);
+
+	// the card counts by its own clock
+	return (bfo - (oscillator - carrier_hz)) / (1 + card_fast_ppm / MILLION);
+}
+
+void hw_stand_in_card_clock(double fast_ppm) {
+	card_fast_ppm = fast_ppm;
+}
+
+void hw_stand_in_blocks_dropped(int blocks) {
+	frames_handed_over += blocks * AUDIO_BLOCK_FRAMES;
+}
+
+void hw_stand_in_block_late(int64_t us) {
+	block_late_us = us;
 }
 
 int i2c_receive(uint8_t address, uint8_t *bytes, int count) {
@@ -206,7 +256,11 @@ void key_close(void) {
 }
 
 int64_t key_now_us(void) {
-	return frames_handed_over * US_PER_SECOND / AUDIO_RATE_HZ;
+	int64_t us = frames_handed_over * US_PER_SECOND / AUDIO_RATE_HZ;
+
+	if (card_fast_ppm != 0)
+		us = us / (1 + card_fast_ppm / MILLION);
+	return us + block_late_us;
 }
 
 // the reports are kept in the order they were made, which the tests make

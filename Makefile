@@ -32,7 +32,8 @@ HW_HEADERS  = hw/i2c.h hw/si5351.h hw/gpio.h hw/board.h hw/audio.h hw/panel.h hw
 	$(LINK_HEADERS)
 DSP_HEADERS = dsp/sdr.h modem.h control.h macros.h messages.h rtp_audio.h rtp_microphone.h rtp_voip.h modems/cw_keyer.h \
 	modems/cw_text.h modems/modem_cw.h modems/ft8_monitor.h modems/ft8_signal.h modems/modem_ft8.h \
-	modems/ft8_callsign_hash.h modems/modem_jtty.h dsp/rade_codec.h
+	modems/ft8_callsign_hash.h modems/modem_jtty.h dsp/rade_codec.h \
+	crystal_check.h dsp/carrier.h dsp/card_clock.h
 HW          = hw/i2c.c hw/si5351.c hw/gpio.c hw/board.c hw/audio.c hw/panel.c hw/key.c \
 	hw/radio_clock.c hw/swr_bridge.c \
 	$(LINK)
@@ -81,7 +82,7 @@ RADE_LIB    = $(patsubst %,$(BUILD)/rade_c_%.o,$(RADE_C_FILES)) \
 	$(patsubst %,$(BUILD)/opus_dnn_%.o,$(OPUS_DNN_FILES)) \
 	$(patsubst %,$(BUILD)/opus_top_%.o,$(OPUS_TOP_FILES)) \
 	$(BUILD)/rade_codec.o
-DSP         = core_sdr.c control.c macros.c messages.c rtp_audio.c rtp_microphone.c rtp_voip.c dsp/filter.c dsp/vfo.c $(KISS_FFT) \
+DSP         = core_sdr.c crystal_check.c dsp/carrier.c dsp/card_clock.c control.c macros.c messages.c rtp_audio.c rtp_microphone.c rtp_voip.c dsp/filter.c dsp/vfo.c $(KISS_FFT) \
 	$(MODEMS) $(MODEM_LIST) $(FT8_LIB) $(JTTY_LIB) $(RADE_LIB)
 RADIO_LIBS  = -lasound -lpthread -lm
 
@@ -93,7 +94,8 @@ HOST_TESTS  = $(BUILD)/test_si5351_math $(BUILD)/test_am $(BUILD)/test_link \
 	$(BUILD)/test_ft8_qso $(BUILD)/test_cw_decoder $(BUILD)/test_logger \
 	$(BUILD)/test_sbitxv3 $(BUILD)/test_sha256 $(BUILD)/test_rtp_audio \
 	$(BUILD)/test_rtp_microphone $(BUILD)/test_rtp_voip $(BUILD)/test_telephone $(BUILD)/test_cat \
-	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty
+	$(BUILD)/test_rade_codec $(BUILD)/test_rade $(BUILD)/test_jtty \
+	$(BUILD)/test_crystal_check $(BUILD)/test_crystal_control
 RADIO_TESTS = $(BUILD)/test_si5351 $(BUILD)/test_board $(BUILD)/test_audio \
 	$(BUILD)/test_panel
 TOOLS       = sdr
@@ -141,6 +143,8 @@ check: $(HOST_TESTS) data/cw.mc data/jtty.mc
 	$(BUILD)/test_rtp_audio
 	$(BUILD)/test_rtp_microphone
 	$(BUILD)/test_rtp_voip
+	$(BUILD)/test_crystal_check
+	$(BUILD)/test_crystal_control
 	$(BUILD)/test_telephone
 	$(BUILD)/test_cat
 	$(BUILD)/test_rade_codec
@@ -183,12 +187,13 @@ sdr: tools/sdr.c tools/start_check.c tools/start_check.h radio.c server.c \
 		panel_log.c panel_log.h logbook.c logbook.h \
 		panel_messages.c panel_messages.h ft8_qso.c ft8_qso.h panel_cw.c panel_cw.h \
 		panel_jtty.c panel_jtty.h \
+		crystal_control.c crystal_control.h crystal_file.c crystal_file.h \
 		logger.c logger.h server.h control.h meter.c meter.h \
 		panel_controls.h $(DSP) $(HW) $(DSP_HEADERS) $(HW_HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -Itools -o $@ tools/sdr.c tools/start_check.c radio.c server.c \
 		panel_controls.c panel_wifi.c wifi.c panel_log.c panel_messages.c ft8_qso.c panel_cw.c \
 		panel_jtty.c \
-		logbook.c logger.c settings.c meter.c \
+		logbook.c logger.c settings.c meter.c crystal_control.c crystal_file.c \
 		$(DSP) $(HW) $(RADIO_LIBS) -lsqlite3
 
 $(BUILD)/test_si5351_math: tests/test_si5351_math.c hw/si5351.c \
@@ -203,6 +208,16 @@ $(BUILD)/test_am: tests/test_am.c $(DSP) $(STAND_INS) $(DSP_HEADERS) $(HW_HEADER
 
 $(BUILD)/test_sbitxv3: tests/test_sbitxv3.c $(DSP) $(STAND_INS) $(DSP_HEADERS) $(HW_HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_sbitxv3.c $(DSP) $(STAND_INS) -lpthread -lm
+
+$(BUILD)/test_crystal_check: tests/test_crystal_check.c $(DSP) $(STAND_INS) $(DSP_HEADERS) \
+		$(HW_HEADERS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ tests/test_crystal_check.c $(DSP) $(STAND_INS) -lpthread -lm
+
+$(BUILD)/test_crystal_control: tests/test_crystal_control.c crystal_control.c crystal_control.h \
+		crystal_file.c crystal_file.h radio.c radio.h $(DSP) $(STAND_INS) $(DSP_HEADERS) \
+		$(HW_HEADERS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ tests/test_crystal_control.c crystal_control.c crystal_file.c radio.c \
+		$(DSP) $(STAND_INS) -lpthread -lm
 
 $(BUILD)/test_cw_decoder: tests/test_cw_decoder.c $(DSP) $(STAND_INS) $(DSP_HEADERS) \
 		$(HW_HEADERS) | $(BUILD)
@@ -352,12 +367,12 @@ gui: $(GUI)
 # of hw/ it has the pins, and the boards for the radio's name
 # of clients/remote it has the keyed hash, to answer the service's
 # challenge with when it reaches a radio through my.sbitx.net
-GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c \
+GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/keyboard.c clients/gtk/calibration_page.c \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
-		clients/gtk/logbook_window.h clients/gtk/keyboard.h wifi.h hw/gpio.h hw/board.h \
+		clients/gtk/logbook_window.h clients/gtk/keyboard.h clients/gtk/calibration_page.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm

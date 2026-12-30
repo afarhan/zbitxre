@@ -437,6 +437,9 @@ table is the list in the source when this chapter was written, for reference.
 | RADIO | `TX` | choice | `OFF/ON` | Refused in modes that do not transmit. See "Transmitting" below. |
 | VOICE | `MIC` | number | 0–100 | |
 | VOICE | `BW_VOICE` | number | 300–3000, step 50 | `modems/modem_ssb.c` |
+| CRYSTAL | `CAL_DO` | action | | `TEST 10000000 WWV`, the source being any word of up to 8 capitals and `OTHER` if it is left out, `STOP`, `SET`, `PREVIOUS` or `CLOSE`. `crystal_control.c` |
+| CRYSTAL | `CAL_CRYSTAL` | text | | The Si5351's crystal and the one before it, Hz. Cannot be set. |
+| CRYSTAL | `CAL_STATUS` | text | | How a test goes and what it found, then how fast the sound card's clock is in parts per million, and last the source of the carrier; `crystal_control.c` has its forms. Cannot be set. |
 | STATION | `MYCALLSIGN`, `MYGRID` | text | | |
 | STATION | `FT8_OPS` | choice | `NORMAL/RUNNING/POUNCING` | `ft8_qso.c` |
 | STATION | `FT8_REPLY` | choice | `RR73/RRR` | |
