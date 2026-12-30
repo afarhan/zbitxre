@@ -7,6 +7,9 @@
 // They record every register written, so the test can hold a retune up against
 // the rows of si5351_golden.h, which came from the radio's original driver.
 //
+// The rows of golden_tcxo are held up the same way with the crystal set to
+// the TCXO they were captured with, as sbitx set it from [tcxo] cal.
+//
 // It also checks what the driver refuses: a clock it does not have, a frequency
 // outside its range, and a bus that keeps failing. A refused retune must write
 // nothing; a failing bus is tried a fixed number of times and then reported.
@@ -28,6 +31,7 @@
 #define HIGHEST_REGISTER  255
 #define NEVER_WRITTEN     (-1)
 #define ATTEMPTS_EXPECTED 3
+#define DEFAULT_CRYSTAL_HZ 25000000u
 
 static int chip[HIGHEST_REGISTER + 1];
 static int transfers;
@@ -104,6 +108,25 @@ static void check_row(const struct golden_retune *row) {
 	expect(ok, what);
 }
 
+static void check_tcxo(void) {
+	int row;
+
+	expect(si5351_set_crystal(GOLDEN_TCXO_HZ) == 0,
+		"a TCXO at 25000869 Hz is taken");
+	expect(si5351_crystal() == GOLDEN_TCXO_HZ,
+		"and is the crystal the driver works from");
+	for (row = 0; row < GOLDEN_TCXO_ROWS; row++)
+		check_row(&golden_tcxo[row]);
+	expect(si5351_set_crystal(SI5351_CRYSTAL_MIN_HZ - 1) < 0,
+		"a crystal below 24 MHz is refused");
+	expect(si5351_set_crystal(SI5351_CRYSTAL_MAX_HZ + 1) < 0,
+		"a crystal above 28 MHz is refused");
+	expect(si5351_crystal() == GOLDEN_TCXO_HZ,
+		"a refused crystal leaves the one before");
+	expect(si5351_set_crystal(DEFAULT_CRYSTAL_HZ) == 0,
+		"the crystal goes back to 25 MHz");
+}
+
 static void check_refusals(void) {
 	forget();
 	expect(si5351_set_freq(SI5351_CLOCKS, 10000000u) < 0,
@@ -139,6 +162,7 @@ int main(void) {
 
 	for (row = 0; row < GOLDEN_ROWS; row++)
 		check_row(&golden[row]);
+	check_tcxo();
 	check_refusals();
 	check_failing_bus();
 

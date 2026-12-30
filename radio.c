@@ -97,6 +97,14 @@
 // keep one bandwidth, CW another, as zbitxv2 did; modems/modem_ssb.c and
 // modems/modem_cw.c say how each is used.
 //
+// THE RADIO LENT
+//
+// radio_lend() puts the radio on a frequency and in a mode for a purpose of
+// the program's own, crystal_control.c's, and leaves every control as it was:
+// nobody is told, no band's memory is disturbed, and nothing is kept.
+// radio_take_back() puts it where the controls say. While it is lent it does
+// not transmit. The operator setting FREQ, BAND, STACK or MODE takes it back.
+//
 // This is all for the thread that owns the controls, the same thread that
 // calls sdr_request().
 
@@ -144,6 +152,7 @@
 #define BATTERY_MAX_HUNDREDTHS 9999
 
 static long next_time_said_ms;
+static int is_lent;
 
 #define STACK_DEPTH 4
 
@@ -265,14 +274,44 @@ static void select_modem(const char *mode) {
 // that is heard is the AGC at full gain on what little leaks through. And
 // the core moves the oscillator by CW's pitch only when the mode is set;
 // so the mode is set again after the modem has set the pitch.
+static void put_in_mode(const char *mode) {
+	core_request("r1:mode", mode);
+	select_modem(mode);
+	core_request("r1:mode", mode);
+}
+
+int radio_is_lent(void) {
+	return is_lent;
+}
+
+int radio_lend(int hz, const char *mode) {
+	char text[CONTROL_VALUE_MAX];
+
+	if (!strcmp(control_get("TX"), "ON"))
+		return -1;
+	is_lent = 1;
+	snprintf(text, sizeof(text), "%d", hz);
+	core_request("r1:freq", text);
+	put_in_mode(mode);
+	return 0;
+}
+
+void radio_take_back(void) {
+	if (!is_lent)
+		return;
+	is_lent = 0;
+	// the frequency first: the sideband of some modes goes by it
+	core_request("r1:freq", control_get("FREQ"));
+	put_in_mode(control_get("MODE"));
+}
+
 static int apply_mode(struct control *c, const char *value, char *why, int room) {
 	(void)c;
 	(void)why;
 	(void)room;
 	stop_transmitting();
-	core_request("r1:mode", value);
-	select_modem(value);
-	core_request("r1:mode", value);
+	radio_take_back();
+	put_in_mode(value);
 	return 0;
 }
 
@@ -283,6 +322,7 @@ static int apply_freq(struct control *c, const char *value, char *why, int room)
 	(void)c;
 	(void)why;
 	(void)room;
+	radio_take_back();
 	if (band != find_band(control_get("BAND"))) {
 		save_band_state();
 		control_update("BAND", band_name(band));
@@ -321,6 +361,7 @@ static int apply_band(struct control *c, const char *value, char *why, int room)
 	(void)why;
 	(void)room;
 	stop_transmitting();
+	radio_take_back();
 	save_band_state();
 	go_to_the_place(band);
 	tell_the_place(band);
@@ -338,6 +379,7 @@ static int apply_stack(struct control *c, const char *value, char *why, int room
 		return -1;
 	}
 	stop_transmitting();
+	radio_take_back();
 	save_band_state();
 	bands[band].place = atoi(value);
 	go_to_the_place(band);
@@ -466,6 +508,10 @@ static int apply_tx(struct control *c, const char *value, char *why, int room) {
 			end_the_over();
 		core_request("tx", "off");
 		return 0;
+	}
+	if (is_lent) {
+		snprintf(why, room, "not while the radio's crystal is checked: leave FREQ CAL first");
+		return -1;
 	}
 	if (core_request("tx", "on"))
 		return 0;
