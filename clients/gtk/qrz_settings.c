@@ -25,11 +25,11 @@
 #include <string.h>
 
 #include "qrz_settings.h"
+#include "private_file.h"
 
 #define GROUP "qrz"
 #define USER "user"
 #define PASSWORD "password"
-#define ONLY_THE_OWNER 0600
 #define ONLY_THE_OWNERS_FOLDER 0700
 
 static void read_text(GKeyFile *file, const char *key, char *to) {
@@ -66,8 +66,7 @@ int qrz_settings_save(const char *path, const struct qrz_login *login) {
 	g_key_file_set_string(file, GROUP, PASSWORD, login->password);
 	text = g_key_file_to_data(file, &length, NULL);
 	g_mkdir_with_parents(folder, ONLY_THE_OWNERS_FOLDER);
-	is_saved = g_file_set_contents_full(path, text, (gssize)length,
-		G_FILE_SET_CONTENTS_CONSISTENT, ONLY_THE_OWNER, NULL);
+	is_saved = private_file_save(path, text, length);
 	g_free(text);
 	g_free(folder);
 	g_key_file_free(file);

@@ -361,14 +361,16 @@ gui: $(GUI)
 QRZ_PARTS = clients/gtk/qrz.c clients/gtk/qrz_answer.c clients/gtk/qrz_settings.c \
 	clients/gtk/qrz_ft8.c
 QRZ_HEADERS = $(QRZ_PARTS:.c=.h)
+# the login's file is written by it
+PRIVATE_FILE = clients/gtk/private_file.c
 GUI_PARTS = clients/gtk/knob.c clients/gtk/logbook_window.c clients/gtk/log_entry_page.c \
-	clients/gtk/keyboard.c $(QRZ_PARTS) clients/gtk/qrz_page.c \
+	clients/gtk/keyboard.c $(QRZ_PARTS) clients/gtk/qrz_page.c $(PRIVATE_FILE) \
 	wifi.c hw/gpio.c hw/board.c \
 	clients/remote/sha256.c
 
 $(GUI): clients/gtk/zbitx_gui.c $(GUI_PARTS) clients/gtk/knob.h \
 		clients/gtk/logbook_window.h clients/gtk/log_entry_page.h clients/gtk/keyboard.h \
-		$(QRZ_HEADERS) clients/gtk/qrz_page.h wifi.h hw/gpio.h hw/board.h \
+		$(QRZ_HEADERS) $(PRIVATE_FILE:.c=.h) clients/gtk/qrz_page.h wifi.h hw/gpio.h hw/board.h \
 		clients/remote/sha256.h
 	$(CC) $(CFLAGS) -Iclients/gtk -Iclients/remote $$(pkg-config --cflags gtk+-3.0) -o $@ clients/gtk/zbitx_gui.c \
 		$(GUI_PARTS) $$(pkg-config --libs gtk+-3.0) -lpthread -lm
@@ -402,9 +404,10 @@ $(BUILD)/test_rtp_voip: tests/test_rtp_voip.c rtp_voip.c rtp_voip.h rtp_micropho
 	$(CC) $(CFLAGS) -o $@ tests/test_rtp_voip.c rtp_voip.c rtp_microphone.c -lm
 
 # the time to the next try is a second here, and not the minute it is in use
-$(BUILD)/test_qrz: tests/test_qrz.c $(QRZ_PARTS) $(QRZ_HEADERS) | $(BUILD)
+$(BUILD)/test_qrz: tests/test_qrz.c $(QRZ_PARTS) $(QRZ_HEADERS) \
+		$(PRIVATE_FILE) $(PRIVATE_FILE:.c=.h) | $(BUILD)
 	$(CC) $(CFLAGS) -DRETRY_FIRST_S=1 -Iclients/gtk $$(pkg-config --cflags gio-2.0) -o $@ \
-		tests/test_qrz.c $(QRZ_PARTS) $$(pkg-config --libs gio-2.0)
+		tests/test_qrz.c $(QRZ_PARTS) $(PRIVATE_FILE) $$(pkg-config --libs gio-2.0)
 
 $(BUILD)/test_sha256: tests/test_sha256.c clients/remote/sha256.c clients/remote/sha256.h \
 		| $(BUILD)
